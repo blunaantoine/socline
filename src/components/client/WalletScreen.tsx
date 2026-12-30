@@ -34,7 +34,7 @@ interface WalletData {
 
 interface Transaction {
   id: string;
-  type: 'DEPOSIT' | 'WITHDRAWAL' | 'PAYMENT' | 'REFUND' | 'BONUS';
+  type: 'DEPOSIT' | 'WITHDRAWAL' | 'PAYMENT' | 'REFUND' | 'BONUS' | 'CASH_PAYMENT' | 'COMMISSION_SETTLEMENT' | 'ACCOUNT_CLOSURE';
   amount: number;
   status: 'PENDING' | 'COMPLETED' | 'FAILED' | 'CANCELLED';
   description: string | null;
@@ -64,6 +64,11 @@ const TRANSACTION_LABELS: Record<string, string> = {
   PAYMENT: 'Paiement',
   REFUND: 'Remboursement',
   BONUS: 'Bonus',
+  // BUG-008 : paiement en espèces remis directement au laveur — trace dans
+  // l'historique client sans toucher au solde du portefeuille.
+  CASH_PAYMENT: 'Paiement en espèces',
+  COMMISSION_SETTLEMENT: 'Règlement commission',
+  ACCOUNT_CLOSURE: 'Clôture de compte',
 };
 
 const TRANSACTION_COLORS: Record<string, string> = {
@@ -72,6 +77,9 @@ const TRANSACTION_COLORS: Record<string, string> = {
   PAYMENT: 'text-brand-ink',
   REFUND: 'text-success',
   BONUS: 'text-plan-purple-icon',
+  CASH_PAYMENT: 'text-brand-ink',
+  COMMISSION_SETTLEMENT: 'text-brand-ink',
+  ACCOUNT_CLOSURE: 'text-soft',
 };
 
 const TRANSACTION_ICONS: Record<string, any> = {
@@ -80,6 +88,9 @@ const TRANSACTION_ICONS: Record<string, any> = {
   PAYMENT: CreditCard,
   REFUND: ArrowDownLeft,
   BONUS: Sparkles,
+  CASH_PAYMENT: CreditCard,
+  COMMISSION_SETTLEMENT: CreditCard,
+  ACCOUNT_CLOSURE: CreditCard,
 };
 
 const STATUS_LABELS: Record<string, string> = {
@@ -147,13 +158,16 @@ function TxRow({
 }) {
   const Icon = TRANSACTION_ICONS[tx.type] || CreditCard;
   const isCredit = tx.type === 'DEPOSIT' || tx.type === 'REFUND' || tx.type === 'BONUS';
+  // BUG-008 : un paiement en espèces remis au laveur ne modifie pas le solde
+  // du portefeuille — rendu NEUTRE (ni crédit ni débit).
+  const isNeutral = tx.type === 'CASH_PAYMENT';
   return (
     <div className={`p-4 ${CARD_CLASSES}`}>
       <div className={detailed ? 'flex items-start gap-3' : 'flex items-center gap-3'}>
         <div
           className={`w-10 h-10 rounded-full grid place-items-center flex-shrink-0 ${
-            isCredit ? 'bg-success/10' : 'bg-danger/10'
-          }`}
+            isNeutral ? 'bg-brand-wash' : isCredit ? 'bg-success/10' : 'bg-danger/10'
+          }`
         >
           <Icon className={`w-5 h-5 ${TRANSACTION_COLORS[tx.type]}`} />
         </div>
@@ -181,8 +195,8 @@ function TxRow({
           )}
         </div>
         <div className="text-right flex-shrink-0">
-          <p className={`font-bold text-body ${isCredit ? 'text-success' : 'text-danger'}`}>
-            {isCredit ? '+' : '-'}{tx.amount.toLocaleString('fr-FR')} F
+          <p className={`font-bold text-body ${isNeutral ? 'text-ink' : isCredit ? 'text-success' : 'text-danger'}`}>
+            {isNeutral ? '' : isCredit ? '+' : '-'}{tx.amount.toLocaleString('fr-FR')} F
           </p>
           {tx.status === 'COMPLETED' && (
             <p className="text-micro text-soft">Solde : {tx.balanceAfter.toLocaleString('fr-FR')} F</p>
@@ -882,7 +896,7 @@ export function WalletScreen({ onBack }: { onBack?: () => void }) {
                 <Button
                   onClick={handleLaunchUssd}
                   disabled={!deposit.ussdLink}
-                  className={`w-full h-14 ${BTN_PRIMARY_CLASSES} font-bold text-base`}
+                  className={`w-full h-14 ${BTN_PRIMARY_CLASSES} font-bold text-base"}
                 >
                   <PhoneCall className="w-5 h-5 mr-2" />
                   Payer {deposit.amount.toLocaleString('fr-FR')} F
@@ -924,7 +938,7 @@ export function WalletScreen({ onBack }: { onBack?: () => void }) {
                 <Button
                   onClick={handlePaydunyaPayment}
                   disabled={isProcessing}
-                  className={`w-full h-14 ${BTN_PRIMARY_CLASSES} font-bold text-base`}
+                  className={`w-full h-14 ${BTN_PRIMARY_CLASSES} font-bold text-base"}
                 >
                   {isProcessing ? (
                     <Loader2 className="w-5 h-5 animate-spin mr-2" />
@@ -977,7 +991,7 @@ export function WalletScreen({ onBack }: { onBack?: () => void }) {
               <Button
                 onClick={handleNextStep}
                 disabled={deposit.amount <= 0}
-                className={`w-full h-12 ${BTN_PRIMARY_CLASSES} font-bold`}
+                className={`w-full h-12 ${BTN_PRIMARY_CLASSES} font-bold"}
               >
                 Continuer
                 <ChevronRight className="w-4 h-4 ml-2" />
@@ -989,7 +1003,7 @@ export function WalletScreen({ onBack }: { onBack?: () => void }) {
                 <Button
                   onClick={handleNextStep}
                   disabled={!deposit.operatorId}
-                  className={`w-full h-12 ${BTN_PRIMARY_CLASSES} font-bold`}
+                  className={`w-full h-12 ${BTN_PRIMARY_CLASSES} font-bold"}
                 >
                   Continuer
                   <ChevronRight className="w-4 h-4 ml-2" />
@@ -1005,7 +1019,7 @@ export function WalletScreen({ onBack }: { onBack?: () => void }) {
                 <Button
                   onClick={handleCreateTransaction}
                   disabled={isProcessing || deposit.phoneNumber.length < 8}
-                  className={`w-full h-12 ${BTN_PRIMARY_CLASSES} font-bold`}
+                  className={`w-full h-12 ${BTN_PRIMARY_CLASSES} font-bold"}
                 >
                   {isProcessing ? (
                     <Loader2 className="w-5 h-5 animate-spin mr-2" />
@@ -1032,7 +1046,7 @@ export function WalletScreen({ onBack }: { onBack?: () => void }) {
               <>
                 <Button
                   onClick={handleNextStep}
-                  className={`w-full h-12 ${BTN_PRIMARY_CLASSES} font-bold`}
+                  className={`w-full h-12 ${BTN_PRIMARY_CLASSES} font-bold"}
                 >
                   J'ai payé
                   <CheckCircle className="w-4 h-4 ml-2" />
