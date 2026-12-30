@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useAuthStore, useAppStore } from '@/store';
+import { AdminStationDetail } from '@/components/admin/AdminStationDetail';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -3099,8 +3100,11 @@ function AdminOperatorsSection() {
 
   const handleSave = async () => {
     try {
-      const url = editingOperator ? '/api/operators' : '/api/operators';
-      const method = editingOperator ? 'PUT' : 'POST';
+      // BUG-003 : la modification envoyait PUT /api/operators alors que la
+      // route n'exporte que GET/POST/DELETE → HTTP 405 systématique. Le POST
+      // de la route gère déjà la mise à jour quand le body contient un `id`.
+      const url = '/api/operators';
+      const method = 'POST';
 
       const res = await fetch(url, {
         method,
@@ -5284,6 +5288,20 @@ function AdminStations({ stations, isLoading, onRefresh, onAction }: {
   onAction: (stationId: string, action: 'toggle-active' | 'verify-owner' | 'reject-owner') => void;
 }) {
   const [search, setSearch] = useState('');
+  // BUG-002 : fiche détaillée éditable (infos générales, responsable,
+  // services et tarifs, activation).
+  const [detailId, setDetailId] = useState<string | null>(null);
+
+  if (detailId) {
+    return (
+      <AdminStationDetail
+        stationId={detailId}
+        onBack={() => setDetailId(null)}
+        onRefresh={onRefresh}
+        onAction={onAction}
+      />
+    );
+  }
 
   const filtered = stations.filter((s) => {
     const q = search.trim().toLowerCase();
@@ -5431,6 +5449,14 @@ function AdminStations({ stations, isLoading, onRefresh, onAction }: {
 
                   {/* Actions */}
                   <div className="flex gap-2 pt-1">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => setDetailId(station.id)}
+                      className="flex-1 h-9 text-xs"
+                    >
+                      Voir la fiche
+                    </Button>
                     {!station.owner ? (
                       <Button
                         size="sm"

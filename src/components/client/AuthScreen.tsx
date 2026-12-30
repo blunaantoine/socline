@@ -734,6 +734,12 @@ export function AuthScreen({ onComplete, initialMode = 'welcome' }: AuthScreenPr
       // Include washerType and station fields when registering as a washer.
       const requestBody: Record<string, string> = { name, phone, pin, otp };
       if (isWasherRegistration && washerType) {
+        // BUG-001 : sans ce champ, le backend créait le compte avec le rôle
+        // CLIENT par défaut — le candidat laveur devait attendre une correction
+        // manuelle du rôle par l'admin. Le rôle est maintenant transmis avec
+        // washerType ; le compte reste « en attente de validation »
+        // (Washer.isVerified = false) jusqu'à l'approbation admin.
+        requestBody.role = 'WASHER';
         requestBody.washerType = washerType;
         if (washerType === 'STATION_OWNER') {
           requestBody.stationName = stationName;

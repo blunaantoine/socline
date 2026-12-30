@@ -167,7 +167,7 @@ function TxRow({
         <div
           className={`w-10 h-10 rounded-full grid place-items-center flex-shrink-0 ${
             isNeutral ? 'bg-brand-wash' : isCredit ? 'bg-success/10' : 'bg-danger/10'
-          }`
+          }`}
         >
           <Icon className={`w-5 h-5 ${TRANSACTION_COLORS[tx.type]}`} />
         </div>
@@ -896,7 +896,7 @@ export function WalletScreen({ onBack }: { onBack?: () => void }) {
                 <Button
                   onClick={handleLaunchUssd}
                   disabled={!deposit.ussdLink}
-                  className={`w-full h-14 ${BTN_PRIMARY_CLASSES} font-bold text-base"}
+                  className={`w-full h-14 ${BTN_PRIMARY_CLASSES} font-bold text-base`}
                 >
                   <PhoneCall className="w-5 h-5 mr-2" />
                   Payer {deposit.amount.toLocaleString('fr-FR')} F
@@ -938,7 +938,7 @@ export function WalletScreen({ onBack }: { onBack?: () => void }) {
                 <Button
                   onClick={handlePaydunyaPayment}
                   disabled={isProcessing}
-                  className={`w-full h-14 ${BTN_PRIMARY_CLASSES} font-bold text-base"}
+                  className={`w-full h-14 ${BTN_PRIMARY_CLASSES} font-bold text-base`}
                 >
                   {isProcessing ? (
                     <Loader2 className="w-5 h-5 animate-spin mr-2" />
@@ -991,7 +991,7 @@ export function WalletScreen({ onBack }: { onBack?: () => void }) {
               <Button
                 onClick={handleNextStep}
                 disabled={deposit.amount <= 0}
-                className={`w-full h-12 ${BTN_PRIMARY_CLASSES} font-bold"}
+                className={`w-full h-12 ${BTN_PRIMARY_CLASSES} font-bold`}
               >
                 Continuer
                 <ChevronRight className="w-4 h-4 ml-2" />
@@ -1003,7 +1003,7 @@ export function WalletScreen({ onBack }: { onBack?: () => void }) {
                 <Button
                   onClick={handleNextStep}
                   disabled={!deposit.operatorId}
-                  className={`w-full h-12 ${BTN_PRIMARY_CLASSES} font-bold"}
+                  className={`w-full h-12 ${BTN_PRIMARY_CLASSES} font-bold`}
                 >
                   Continuer
                   <ChevronRight className="w-4 h-4 ml-2" />
@@ -1019,7 +1019,7 @@ export function WalletScreen({ onBack }: { onBack?: () => void }) {
                 <Button
                   onClick={handleCreateTransaction}
                   disabled={isProcessing || deposit.phoneNumber.length < 8}
-                  className={`w-full h-12 ${BTN_PRIMARY_CLASSES} font-bold"}
+                  className={`w-full h-12 ${BTN_PRIMARY_CLASSES} font-bold`}
                 >
                   {isProcessing ? (
                     <Loader2 className="w-5 h-5 animate-spin mr-2" />
@@ -1046,7 +1046,7 @@ export function WalletScreen({ onBack }: { onBack?: () => void }) {
               <>
                 <Button
                   onClick={handleNextStep}
-                  className={`w-full h-12 ${BTN_PRIMARY_CLASSES} font-bold"}
+                  className={`w-full h-12 ${BTN_PRIMARY_CLASSES} font-bold`}
                 >
                   J'ai payé
                   <CheckCircle className="w-4 h-4 ml-2" />

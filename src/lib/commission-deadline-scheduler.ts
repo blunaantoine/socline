@@ -4,8 +4,8 @@
  * Toutes les 60 s : les laveurs dont la dette de commission (cashDebt) n'est
  * pas réglée après l'échéance (commissionDueAt) voient leurs prestations
  * déjà attribuées (ACCEPTED / EN_ROUTE / ARRIVED) REMISES dans le circuit de
- * recherche d'un autre laveur disponible (retour au pool PENDING partagé).
- * Le client est informé de la réattribution, le laveur et les administrateurs aussi.
+ * recherche d'un autre laveur (retour au pool PENDING partagé). Le client est
+ * informé de la réattribution, le laveur et les administrateurs aussi.
  *
  * Les prestations IN_PROGRESS ne sont JAMAIS retirées (travail commencé).
  * Le blocage des nouvelles acceptations (cashDebt > 0 → 403 dans les routes

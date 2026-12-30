@@ -180,8 +180,16 @@ export function ClientApp() {
         if (!contentType || !contentType.includes('application/json')) return;
         const data = await res.json();
         if (!data.success || !Array.isArray(data.orders)) return;
-        const active = data.orders.find((o: { status: string }) =>
-          ['PENDING', 'ACCEPTED', 'EN_ROUTE', 'ARRIVED', 'IN_PROGRESS'].includes(o.status)
+        // BUG-006 / BUG-010 : une prestation PLANIFIÉE (scheduledAt futur) n'est
+        // pas « en cours » — elle ne doit ni déclencher l'ouverture automatique
+        // du suivi à la reconnexion, ni être présentée comme un lavage en
+        // cours. Règle identique à celle de la page Activités (référence
+        // correcte, non modifiée).
+        const now = Date.now();
+        const active = data.orders.find(
+          (o: { status: string; scheduledAt?: string | null }) =>
+            ['PENDING', 'ACCEPTED', 'EN_ROUTE', 'ARRIVED', 'IN_PROGRESS'].includes(o.status) &&
+            !(o.scheduledAt && new Date(o.scheduledAt).getTime() > now)
         );
         if (active) {
           setCurrentOrder(active);
@@ -480,7 +488,11 @@ export function ClientApp() {
               appStations={appStations}
               walletBalance={walletBalance}
               activeOrder={
-                currentOrder && ['PENDING', 'ACCEPTED', 'EN_ROUTE', 'ARRIVED', 'IN_PROGRESS'].includes(currentOrder.status)
+                currentOrder
+                && ['PENDING', 'ACCEPTED', 'EN_ROUTE', 'ARRIVED', 'IN_PROGRESS'].includes(currentOrder.status)
+                // BUG-006 : une prestation planifiée pour plus tard n'est jamais
+                // affichée dans la zone « en cours » de l'accueil.
+                && !(currentOrder.scheduledAt && new Date(currentOrder.scheduledAt).getTime() > Date.now())
                   ? currentOrder
                   : null
               }
@@ -567,7 +579,15 @@ export function ClientApp() {
           {activeTab === 'chat' && <ChatList onBack={() => setActiveTab('home')} />}
           {activeTab === 'profile' && (
             <>
-              <ProfileContent user={user} onLogout={logout} />
+              <ProfileContent user={user} onLogout={() => {
+                // BUG-010 : la déconnexion réinitialise l'état de navigation —
+                // à la reconnexion, le client atterrit sur l'accueil normal (la
+                // reprise automatique du suivi ne s'applique qu'aux prestations
+                // réellement en cours).
+                setCurrentOrder(null);
+                setShowTracking(false);
+                logout();
+              }} />
               {/* Soco — bulle + panneau de chat, uniquement sur l'onglet Profil */}
               <SupportChatbot />
             </>

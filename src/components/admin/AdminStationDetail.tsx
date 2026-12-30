@@ -117,7 +117,7 @@ export function AdminStationDetail({ stationId, onBack, onRefresh, onAction }: A
         await fetchDetail();
         onRefresh();
       } else {
-        toast.error(data?.error || 'Erreur lors de l\'enregistrement');
+        toast.error(data?.error || 'Erreur lors de l\u2019enregistrement');
       }
     } catch {
       toast.error('Erreur de connexion');

@@ -227,7 +227,7 @@ model Washer {
 
   // Location
   latitude       Float?
-  longitude       Float?
+  longitude      Float?
   address        String?
   
   // Documents
@@ -570,7 +570,7 @@ model Notification {
   type        String   // e.g., "ORDER_UPDATE", "PROMOTION", "PAYMENT"
   data        String?  // JSON additional data
   
-  isRead       Boolean  @default(false)
+  isRead      Boolean  @default(false)
   createdAt   DateTime @default(now())
 
   @@map("notifications")
@@ -616,10 +616,10 @@ model Conversation {
   
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
-
+  
   // Relations
   messages    Message[]
-
+  
   @@map("conversations")
 }
 
@@ -654,7 +654,7 @@ model Message {
   readAt         DateTime?
   
   createdAt      DateTime    @default(now())
-
+  
   @@map("messages")
 }
 
@@ -672,10 +672,10 @@ model Wallet {
   
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
-
+  
   // Relations
   transactions    WalletTransaction[]
-
+  
   @@map("wallets")
 }
 
@@ -715,10 +715,10 @@ model WalletTransaction {
   
   // Balance after transaction
   balanceAfter    Float
-
+  
   createdAt       DateTime          @default(now())
   updatedAt       DateTime          @updatedAt
-
+  
   @@map("wallet_transactions")
 }
 
@@ -743,7 +743,7 @@ model MobileMoneyOperator {
   
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
-
+  
   @@map("mobile_money_operators")
 }
 
@@ -780,10 +780,10 @@ model SubscriptionPlan {
   
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
-
+  
   // Relations
   subscriptions   UserSubscription[]
-
+  
   @@map("subscription_plans")
 }
 
@@ -832,12 +832,12 @@ model UserSubscription {
   paymentMethod   PaymentMethod      @default(WALLET)
   transactionId   String?            // Référence transaction wallet
   
-  createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
-
+  createdAt       DateTime           @default(now())
+  updatedAt       DateTime           @updatedAt
+  
   // Relations
   usages          SubscriptionUsage[]
-
+  
   @@map("user_subscriptions")
 }
 
@@ -851,23 +851,23 @@ model SubscriptionUsage {
   // Order reference (one-to-one)
   orderId          String?  @unique
   order            Order?   @relation(fields: [orderId], references: [id], onDelete: SetNull)
-
+  
   // Usage details
   usedAt           DateTime @default(now())
   serviceName      String   // Nom du service au moment de l'utilisation
   washType         String   // "standard" ou "bonus"
-
+  
   // Location
   address          String?
-
+  
   // Validation status
   status           SubscriptionUsageStatus @default(PENDING)
   validatedAt      DateTime?   // When washer validated
   validatedBy      String?     // Washer ID who validated
-
+  
   // Admin can override
   adminNotes       String?
-
+  
   createdAt        DateTime @default(now())
   updatedAt        DateTime @updatedAt
 
@@ -992,8 +992,8 @@ model CompanyContract {
   id               String    @id @default(cuid())
   companyId        String
   company          Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  serviceId        String   // Formule couverte (ex. Confort)
-  service          Service  @relation(fields: [serviceId], references: [id])
+  serviceId        String    // Formule couverte (ex. Confort)
+  service          Service   @relation(fields: [serviceId], references: [id])
   washesPerVehicle Int       @default(4)  // Lavages inclus par voiture et par mois
   pricePerVehicle  Float                  // Prix mensuel par voiture (F CFA)
   maxVehicles      Int       @default(10)

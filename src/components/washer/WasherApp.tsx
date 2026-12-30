@@ -30,6 +30,7 @@ import { CoverageBadge } from '@/components/shared/ServiceCoverage';
 import { CarPhoto } from '@/components/shared/CarPhoto';
 import { ScheduledBadge } from '@/components/shared/ScheduledBadge';
 import { getServiceCoverage } from '@/lib/service-coverage';
+import { formatRemainingTime } from '@/lib/commission';
 import { openWhatsApp } from '@/lib/contact';
 import { DynamicLeafletMap } from '@/components/map/DynamicLeafletMap';
 import { SupportChatbot } from '@/components/support/SupportChatbot';
@@ -58,6 +59,8 @@ interface WasherStats {
   totalEarnings: number;
   todayEarnings: number;
   todayJobs: number;
+  /** Échéance de régularisation de la commission espèces (BUG-007), ISO. */
+  commissionDueAt?: string | null;
   balance: number;
   // Commission espèces à régler à SOCLINE (encaissements CASH non soldés)
   cashDebt: number;
@@ -327,6 +330,7 @@ export function WasherApp() {
     balance: washerData?.totalEarnings || 0,
     cashDebt: washerData?.cashDebt || 0,
     walletBalance: walletData?.balance || 0,
+    commissionDueAt: washerData?.commissionDueAt ?? null,
   };
 
   // Fetch pending orders
@@ -717,6 +721,46 @@ export function WasherApp() {
     if (type === 'BEFORE') handleUpdateStatus('IN_PROGRESS', updated);
     else if (type === 'AFTER') handleUpdateStatus('COMPLETED', updated);
   };
+
+  // ---------------------------------------------------------------------
+  // BUG-001 : compte laveur EN ATTENTE DE VALIDATION. Tant que l'admin n'a
+  // pas approuvé la candidature (Washer.isVerified), le partenaire voit un
+  // écran dédié : pas d'accès au tableau de bord, à la mise en ligne ni au
+  // pool de commandes. (Le serveur bloque de toute façon l'acceptation de
+  // commandes par un laveur non vérifié.)
+  // ---------------------------------------------------------------------
+  if (washerData && washerData.isVerified === false) {
+    return (
+      <div className="flex-1 flex flex-col items-center justify-center bg-[#FAFAFA] min-h-screen px-6 text-center max-md:pt-[max(env(safe-area-inset-top),var(--safe-area-inset-top,0px))]">
+        <img src="/android-chrome-192x192.png" alt="Socline" className="w-20 h-20 mb-4 object-contain" />
+        <h2 className="text-xl font-bold text-[#212121] mb-2">Demande en cours de validation ✅</h2>
+        <p className="text-sm text-[#616161] mb-1">
+          Bonjour {user?.name || ''}, votre inscription partenaire a bien été enregistrée.
+        </p>
+        <p className="text-sm text-[#757575] mb-6">
+          L'équipe SOCLINE vérifie actuellement votre profil. Vous recevrez une notification
+          dès que votre compte sera validé, et vous accéderez alors à votre espace laveur complet.
+        </p>
+        <div className="flex items-center gap-3">
+          <Button
+            variant="outline"
+            className="border-[#C2410C] text-[#C2410C]"
+            onClick={() => {
+              setIsInitialLoading(true);
+              fetchWasherData();
+            }}
+          >
+            <RefreshCw className="w-4 h-4 mr-2" />
+            Actualiser
+          </Button>
+          <Button variant="outline" className="border-line text-soft" onClick={logout}>
+            <LogOut className="w-4 h-4 mr-2" />
+            Se déconnecter
+          </Button>
+        </div>
+      </div>
+    );
+  }
 
   // If this washer is a STATION_OWNER, render the dedicated station dashboard
   // instead of the independent washer interface.
@@ -2112,6 +2156,14 @@ function WasherEarnings({ stats, onBack, onRefreshBalance, onRefreshWallet, isRe
                 <p className="text-xs text-[#8D6E63] mt-1">
                   Vous avez encaissé des paiements en espèces : la part Socline (commission) doit être reversée à la plateforme. Vos retraits sont bloqués tant que cette dette n'est pas soldée.
                 </p>
+                {stats.commissionDueAt && (
+                  <p className="text-xs font-semibold text-[#C2410C] mt-2">
+                    ⏳ Délai pour régulariser : {formatRemainingTime(stats.commissionDueAt) ?? '—'}.
+                    À l'expiration, vos prestations en attente seront remises en recherche et
+                    attribuées à un autre laveur — et vous ne pouvez plus accepter de nouvelles
+                    prestations tant que la commission n'est pas réglée.
+                  </p>
+                )}
                 <div className="flex items-center justify-between mt-2 text-xs">
                   <span className="text-[#757575]">Gains totaux : <b>{stats.totalEarnings.toLocaleString('fr-FR')} XOF</b></span>
                   <span className="text-[#2E7D32] font-medium">Disponible : <b>{(stats.totalEarnings - stats.cashDebt).toLocaleString('fr-FR')} XOF</b></span>

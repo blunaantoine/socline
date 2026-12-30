@@ -189,6 +189,27 @@ export function ClientOrderFlow({
     loadCars();
   }, []);
 
+  // BUG-004 : stations partenaires RÉELLES (inscrites sur SOCLINE + validées
+  // par l'administration + actives + services/tarifs configurés — filtres
+  // appliqués côté serveur par /api/stations). Remplace la liste fictive
+  // « Auto Shine Lomé / Car Wash Bè » qui affichait des établissements non
+  // partenaires.
+  const [partnerStations, setPartnerStations] = useState<any[]>([]);
+  useEffect(() => {
+    const loadPartnerStations = async () => {
+      try {
+        const res = await fetch('/api/stations');
+        const data = await parseJsonResponse<any>(res);
+        if (data?.success && Array.isArray(data.stations)) {
+          setPartnerStations(data.stations);
+        }
+      } catch {
+        // best-effort — état vide affiché en cas d'échec
+      }
+    };
+    loadPartnerStations();
+  }, []);
+
   // Fetch wallet balance
   useEffect(() => {
     const fetchWallet = async () => {
@@ -806,21 +827,39 @@ export function ClientOrderFlow({
                       <div className="text-body text-soft mt-1">{presetAddress}</div>
                       <div className="text-detail text-brand-ink mt-1">Station prédéfinie lors de la sélection du service</div>
                     </div>
+                  ) : partnerStations.length === 0 ? (
+                    <div className="p-3.5 rounded-btn border border-line bg-surface text-detail text-soft">
+                      Aucune station partenaire disponible pour le moment. Seules les stations SOCLINE
+                      validées par l'administration vous seront proposées — vous pouvez aussi choisir
+                      un lavage à domicile.
+                    </div>
                   ) : (
-                    [
-                      { name: 'Auto Shine Lomé', addr: 'Centre-ville, Lomé', distance: '1.2 km' },
-                      { name: 'Car Wash Bè', addr: 'Bè, Lomé', distance: '2.5 km' },
-                    ].map((station, i) => (
+                    partnerStations.map((station) => (
                       <button
-                        key={i}
+                        key={station.id}
                         className={`w-full p-3.5 rounded-btn border text-left transition-all active:scale-[0.99] ${
-                          address === station.addr ? 'border-brand bg-brand-wash' : 'border-line bg-surface'
+                          stationId === station.id ? 'border-brand bg-brand-wash' : 'border-line bg-surface'
                         }`}
-                        onClick={() => setAddress(station.addr)}
+                        onClick={() => {
+                          // Sélection réelle de la station partenaire (id + adresse) —
+                          // la commande partira avec ce stationId validé côté serveur.
+                          setStationId(station.id);
+                          setAddress(station.address);
+                        }}
                       >
                         <div className="text-body font-bold text-ink">{station.name}</div>
-                        <div className="text-detail text-soft">{station.addr}</div>
-                        <div className="text-detail text-brand-ink font-semibold">{station.distance}</div>
+                        <div className="text-detail text-soft">{station.address}</div>
+                        {typeof station.distance === 'number' && (
+                          <div className="text-detail text-brand-ink font-semibold">
+                            à {(Math.round(station.distance * 10) / 10).toLocaleString('fr-FR')} km
+                          </div>
+                        )}
+                        {Array.isArray(station.services) && station.services.length > 0 && (
+                          <div className="text-detail text-soft mt-1">
+                            {station.services.length} service{station.services.length > 1 ? 's' : ''} · dès{' '}
+                            {Math.min(...station.services.map((s: any) => s.price)).toLocaleString('fr-FR')} F
+                          </div>
+                        )}
                       </button>
                     ))
                   )}
@@ -909,7 +948,12 @@ export function ClientOrderFlow({
             <Button 
               className={`w-full h-12 ${BTN_PRIMARY_CLASSES} font-bold`}
               onClick={handleLocationSubmit}
-              disabled={!address || (isHomeService && !stationId && !coords)}
+              disabled={
+                !address ||
+                (isHomeService && !coords) ||
+                // BUG-004 : en station, une station partenaire doit être sélectionnée.
+                (!isHomeService && !stationId)
+              }
             >
               Continuer
             </Button>
