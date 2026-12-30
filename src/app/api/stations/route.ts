@@ -15,7 +15,22 @@ export async function GET(request: NextRequest) {
 
     // Build the where clause. When filtering by owner, return stations regardless
     // of isActive so the owner can see/edit their station even if deactivated.
-    const where: any = ownerId ? { ownerId } : { isActive: true };
+    //
+    // BUG-004 : la liste publique ne doit proposer QUE les stations partenaires
+    // éligibles — inscrites sur SOCLINE, validées par l'administration
+    // (propriétaire vérifié), actives et correctement configurées (au moins un
+    // service actif avec son tarif). Aucun établissement externe (Google
+    // Places, carte…) ne doit apparaître ici.
+    const where: any = ownerId
+      ? { ownerId }
+      : {
+          isActive: true,
+          // Station validée : le compte responsable porte un profil laveur
+          // vérifié par l'admin (action « verify-owner »).
+          owner: { washer: { isVerified: true } },
+          // Station configurée : au moins un service actif réservable.
+          services: { some: { isActive: true } },
+        };
 
     let stations = await db.station.findMany({
       where,

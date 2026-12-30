@@ -99,6 +99,9 @@ export async function POST(request: NextRequest) {
         where: { id: washer.id },
         data: {
           cashDebt: { decrement: applied },
+          // BUG-007 : dette soldée → l'échéance disparaît, les restrictions
+          // (retraits + nouvelles acceptations) sont levées immédiatement.
+          ...(freshWasher.cashDebt - applied <= 0 ? { commissionDueAt: null } : {}),
         },
       });
 

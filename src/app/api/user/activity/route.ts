@@ -87,6 +87,18 @@ export async function GET(request: NextRequest) {
               title = 'Bonus';
               description = tx.description || 'Bonus reçu';
               break;
+            case 'CASH_PAYMENT':
+              title = 'Paiement en espèces';
+              description = tx.description || 'Prestation payée en espèces au laveur';
+              break;
+            case 'COMMISSION_SETTLEMENT':
+              title = 'Règlement de commission';
+              description = tx.description || 'Commission espèces reversée à SOCLINE';
+              break;
+            case 'ACCOUNT_CLOSURE':
+              title = 'Clôture de compte';
+              description = tx.description || 'Solde conservé à la clôture du compte';
+              break;
           }
 
           activities.push({

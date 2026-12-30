@@ -4,6 +4,39 @@ import { hashPin, generateToken, setAuthCookie } from '@/lib/auth';
 import { linkCompanyInvitations } from '@/lib/company';
 import { isPhoneBlocked } from '@/lib/account-deletion';
 import { verifyOtp } from '@/lib/otp';
+import { notify } from '@/lib/notify';
+
+// BUG-001 : prévient tous les administrateurs actifs qu'un nouveau partenaire
+// (laveur indépendant ou propriétaire de station) vient de candidater.
+// Best-effort : jamais bloquant pour l'inscription.
+async function notifyAdminsOfWasherCandidacy(params: {
+  candidateName: string;
+  candidatePhone: string;
+  washerType: 'INDEPENDENT' | 'STATION_OWNER';
+  stationName?: string | null;
+}): Promise<void> {
+  try {
+    const admins = await db.user.findMany({
+      where: { role: 'ADMIN', isActive: true },
+      select: { id: true },
+    });
+    const kindLabel =
+      params.washerType === 'STATION_OWNER'
+        ? `propriétaire de station${params.stationName ? ` (${params.stationName})` : ''}`
+        : 'laveur indépendant';
+    for (const admin of admins) {
+      await notify({
+        userId: admin.id,
+        title: 'Nouvelle candidature partenaire 🧑‍🔧',
+        message: `${params.candidateName} (${params.candidatePhone}) s'est inscrit comme ${kindLabel}. Validation requise dans « Laveurs » → « En attente de vérification ».`,
+        type: 'system',
+        data: { kind: 'WASHER_CANDIDACY', washerType: params.washerType },
+      });
+    }
+  } catch (error) {
+    console.warn('[Register] Notification admin non envoyée :', error);
+  }
+}
 
 // POST /api/auth/register - Register new client or washer
 export async function POST(request: NextRequest) {
@@ -153,13 +186,22 @@ export async function POST(request: NextRequest) {
           },
         });
 
+        // BUG-001 : notification de candidature à tous les admins
+        // (le compte partenaire reste isVerified = false jusqu'à validation).
+        await notifyAdminsOfWasherCandidacy({
+          candidateName: name,
+          candidatePhone: cleanPhone,
+          washerType: 'STATION_OWNER',
+          stationName: stationName,
+        });
+
         // Generate auth token and set cookie
         const token = generateToken(user.id);
         await setAuthCookie(token);
 
         return NextResponse.json({
           success: true,
-          message: 'Inscription réussie! Station créée.',
+          message: 'Inscription réussie ! Votre demande est en cours de validation par l\'administration.',
           user: {
             id: user.id,
             phone: user.phone,
@@ -171,6 +213,7 @@ export async function POST(request: NextRequest) {
           washer: {
             washerType: 'STATION_OWNER',
             stationId: station.id,
+            isVerified: false,
           },
           station: {
             id: station.id,
@@ -189,13 +232,20 @@ export async function POST(request: NextRequest) {
         },
       });
 
+      // BUG-001 : notification de candidature à tous les admins.
+      await notifyAdminsOfWasherCandidacy({
+        candidateName: name,
+        candidatePhone: cleanPhone,
+        washerType: 'INDEPENDENT',
+      });
+
       // Generate auth token and set cookie
       const token = generateToken(user.id);
       await setAuthCookie(token);
 
       return NextResponse.json({
         success: true,
-        message: 'Inscription réussie!',
+        message: 'Inscription réussie ! Votre demande est en cours de validation par l\'administration.',
         user: {
           id: user.id,
           phone: user.phone,
@@ -206,6 +256,7 @@ export async function POST(request: NextRequest) {
         },
         washer: {
           washerType: 'INDEPENDENT',
+          isVerified: false,
         },
         token,
       });

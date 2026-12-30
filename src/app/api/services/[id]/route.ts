@@ -1,5 +1,25 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/lib/db';
+import { requireAuth } from '@/lib/auth';
+
+// Sécurité (BUG-002) : la modification/suppression d'un service était
+// accessibles SANS AUCUNE authentification. Désormais réservé à :
+//   - un ADMIN connecté, ou
+//   - le propriétaire (STATION_OWNER) de la station du service.
+async function guardServiceManagement(
+  request: NextRequest,
+  serviceId: string
+): Promise<NextResponse | null> {
+  const auth = await requireAuth(request);
+  if (!auth.authorized) return auth.response!;
+  if (auth.user!.role === 'ADMIN') return null;
+  const washer = await db.washer.findUnique({ where: { userId: auth.user!.id } });
+  const svc = await db.service.findUnique({ where: { id: serviceId }, select: { stationId: true } });
+  if (!washer || washer.washerType !== 'STATION_OWNER' || !svc || svc.stationId !== washer.stationId) {
+    return NextResponse.json({ success: false, error: 'Non autorisé' }, { status: 403 });
+  }
+  return null;
+}
 
 // Valid coverage values — EXTERIOR = outside only, FULL = exterior + interior
 const VALID_COVERAGES = ['EXTERIOR', 'FULL'];
@@ -27,15 +47,19 @@ export async function GET(
   }
 }
 
-// PATCH /api/services/[id] - Update a service
+// PATCH /api/services/[id] - Update a service (admin ou propriétaire de station)
 export async function PATCH(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
     const { id } = await params;
+
+    const guard = await guardServiceManagement(request, id);
+    if (guard) return guard;
+
     const body = await request.json();
-    
+
     const { name, description, price, duration, category, isActive, coverage } = body;
 
     const updateData: any = {};
@@ -67,14 +91,17 @@ export async function PATCH(
   }
 }
 
-// DELETE /api/services/[id] - Delete a service
+// DELETE /api/services/[id] - Delete a service (admin ou propriétaire de station)
 export async function DELETE(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
     const { id } = await params;
-    
+
+    const guard = await guardServiceManagement(request, id);
+    if (guard) return guard;
+
     await db.service.delete({
       where: { id },
     });

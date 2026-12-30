@@ -348,6 +348,32 @@ export async function PATCH(request: NextRequest) {
       },
     });
 
+    // BUG-001 : le candidat est informé de la décision (validation ou rejet).
+    // Best-effort — n'empêche jamais la mise à jour de réussir.
+    try {
+      if (action === 'verify') {
+        await notify({
+          userId: washer.userId,
+          type: 'system',
+          title: 'Compte laveur validé ✅',
+          message: 'Félicitations ! Votre compte partenaire SOCLINE est validé. Vous avez désormais accès à votre espace laveur : passez « En ligne » pour recevoir des prestations.',
+          data: { kind: 'WASHER_APPROVED', washerId: washer.id },
+        });
+      } else {
+        await notify({
+          userId: washer.userId,
+          type: 'system',
+          title: action === 'suspend' ? 'Compte laveur suspendu ⛔' : 'Candidature non validée ❌',
+          message: action === 'suspend'
+            ? 'Votre compte laveur a été suspendu par l\'administration. Contactez le support SOCLINE pour plus d\'informations.'
+            : 'Votre candidature partenaire n\'a pas été validée par l\'administration. Contactez le support SOCLINE pour plus d\'informations.',
+          data: { kind: 'WASHER_REJECTED', washerId: washer.id },
+        });
+      }
+    } catch (error) {
+      console.warn('[AdminWashers] notification failed:', error);
+    }
+
     return NextResponse.json({ success: true, washer });
   } catch (error) {
     console.error('Update washer error:', error);

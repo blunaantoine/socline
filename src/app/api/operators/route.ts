@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/lib/db';
+import { requireAdmin } from '@/lib/auth';
 
 // GET - Récupérer tous les opérateurs (public: uniquement actifs, admin: tous)
 export async function GET(request: NextRequest) {
@@ -27,6 +28,13 @@ export async function GET(request: NextRequest) {
 
 // POST - Créer ou mettre à jour un opérateur (admin seulement)
 export async function POST(request: NextRequest) {
+  // Sécurité : les mutations ne sont accessibles qu'à un ADMIN connecté
+  // (le commentaire le prétendait mais requireAdmin n'était jamais appelé).
+  const auth = await requireAdmin(request);
+  if (!auth.authorized) {
+    return auth.response!;
+  }
+
   try {
     const data = await request.json();
     const { id, name, displayName, ussdPattern, recipientNumber, color, minAmount, maxAmount, isActive } = data;
@@ -103,6 +111,11 @@ export async function POST(request: NextRequest) {
 
 // DELETE - Supprimer un opérateur (admin seulement)
 export async function DELETE(request: NextRequest) {
+  const auth = await requireAdmin(request);
+  if (!auth.authorized) {
+    return auth.response!;
+  }
+
   try {
     const { searchParams } = new URL(request.url);
     const id = searchParams.get('id');

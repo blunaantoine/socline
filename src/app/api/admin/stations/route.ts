@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/lib/db';
 import { requireAdmin } from '@/lib/auth';
+import { notify } from '@/lib/notify';
 
 // GET /api/admin/stations - Liste de toutes les stations de lavage
 // (gestion admin — les stations sont gérées séparément des laveurs indépendants)
@@ -110,6 +111,22 @@ export async function PATCH(request: NextRequest) {
           ...(verified ? {} : { isAvailable: false }),
         },
       });
+
+      // BUG-001 : le propriétaire candidat est informé de la décision
+      // (best-effort, jamais bloquant).
+      try {
+        await notify({
+          userId: washer.userId,
+          type: 'system',
+          title: verified ? 'Station validée ✅' : 'Station non validée ❌',
+          message: verified
+            ? `Votre station « ${station.name} » est validée par SOCLINE. Vous avez désormais accès à votre espace et votre station est proposée aux clients.`
+            : `Votre station « ${station.name} » n'a pas été validée par l'administration. Contactez le support SOCLINE pour plus d'informations.`,
+          data: { kind: verified ? 'STATION_APPROVED' : 'STATION_REJECTED', stationId: station.id },
+        });
+      } catch (error) {
+        console.warn('[AdminStations] notification failed:', error);
+      }
 
       return NextResponse.json({
         success: true,

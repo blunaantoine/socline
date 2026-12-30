@@ -66,24 +66,28 @@ export async function POST(
 
     const user = auth.user;
 
-    // Fetch the washer record for the authenticated user
-    const washer = await db.washer.findUnique({
-      where: { userId: user.id },
-    });
+    // BUG-002 : l'ADMIN peut aussi créer des services pour n'importe quelle
+    // station depuis la fiche détaillée de l'administration.
+    let washer: { id: string; washerType: string; stationId: string | null } | null = null;
+    if (user.role !== 'ADMIN') {
+      washer = await db.washer.findUnique({
+        where: { userId: user.id },
+      });
 
-    if (!washer) {
-      return NextResponse.json(
-        { success: false, error: 'Aucun profil de laveur trouvé pour cet utilisateur' },
-        { status: 404 }
-      );
-    }
+      if (!washer) {
+        return NextResponse.json(
+          { success: false, error: 'Aucun profil de laveur trouvé pour cet utilisateur' },
+          { status: 404 }
+        );
+      }
 
-    // Only STATION_OWNER washers can create services
-    if (washer.washerType !== 'STATION_OWNER') {
-      return NextResponse.json(
-        { success: false, error: 'Seuls les propriétaires de station peuvent créer des services' },
-        { status: 403 }
-      );
+      // Only STATION_OWNER washers can create services
+      if (washer.washerType !== 'STATION_OWNER') {
+        return NextResponse.json(
+          { success: false, error: 'Seuls les propriétaires de station peuvent créer des services' },
+          { status: 403 }
+        );
+      }
     }
 
     // Verify the station exists
@@ -99,8 +103,8 @@ export async function POST(
       );
     }
 
-    // Verify ownership: the washer must be linked to this station
-    if (washer.stationId !== id) {
+    // Verify ownership: the washer must be linked to this station (admin bypass)
+    if (washer && washer.stationId !== id) {
       return NextResponse.json(
         { success: false, error: 'Vous n\'êtes pas autorisé à créer des services pour cette station' },
         { status: 403 }
