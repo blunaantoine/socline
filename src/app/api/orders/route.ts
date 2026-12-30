@@ -7,6 +7,13 @@ import { getVehicleQuota } from '@/lib/company';
 import { emitRealtime } from '@/lib/realtime';
 import { calculateDistanceKm } from '@/lib/geo';
 import { notifyOrderStatusChange } from '@/lib/order-notifications';
+import { notify } from '@/lib/notify';
+import {
+  applyCancellationFinancials,
+  type CancellationFinancialsResult,
+  type CancelActor,
+} from '@/lib/order-cancellation';
+import { getCommissionDeadlineHours } from '@/lib/commission';
 
 // GET /api/orders - Get orders (for washer or client)
 // Query params:
@@ -200,6 +207,43 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Service non trouvé' }, { status: 400 });
     }
 
+    // -----------------------------------------------------------------
+    // BUG-004 : une commande « En station » DOIT cibler une station
+    // partenaire éligible (inscrite, active, propriétaire validé par
+    // l'administration). Le stationId vient maintenant du parcours client ;
+    // toute commande sans station valide est rejetée côté serveur.
+    // -----------------------------------------------------------------
+    let station: Awaited<ReturnType<typeof db.station.findFirst>> = null;
+    if (isHomeService === false) {
+      if (!stationId) {
+        return NextResponse.json(
+          { error: 'Choisissez une station partenaire pour un lavage en station.' },
+          { status: 400 }
+        );
+      }
+      station = await db.station.findFirst({
+        where: {
+          id: stationId,
+          isActive: true,
+          owner: { washer: { isVerified: true } },
+        },
+      });
+      if (!station) {
+        return NextResponse.json(
+          { error: 'Cette station n\'est pas disponible. Choisissez une station partenaire SOCLINE.' },
+          { status: 400 }
+        );
+      }
+      // Cohérence service ↔ station : un service créé par une station ne peut
+      // être réservé que dans cette station.
+      if (service.source === 'STATION' && service.stationId !== station.id) {
+        return NextResponse.json(
+          { error: 'Ce service n\'est pas proposé par cette station.' },
+          { status: 400 }
+        );
+      }
+    }
+
     // Optional vehicle: must exist AND belong to the session client —
     // the washer will rely on it to recognize the car on arrival.
     let verifiedCarId: string | null = null;
@@ -326,7 +370,8 @@ export async function POST(request: NextRequest) {
         serviceId,
         carId: verifiedCarId,
         isHomeService: isHomeService ?? true,
-        stationId: stationId || null,
+        // Station validée ci-dessus (BUG-004) — jamais une station brute du body.
+        stationId: station?.id ?? null,
         address,
         latitude,
         longitude,
@@ -446,8 +491,12 @@ const ORDER_TRANSITIONS: Record<string, string[]> = {
   PENDING: ['ACCEPTED', 'CANCELLED'],
   ACCEPTED: ['EN_ROUTE', 'CANCELLED'],
   EN_ROUTE: ['ARRIVED', 'CANCELLED'],
-  ARRIVED: ['IN_PROGRESS'],
-  IN_PROGRESS: ['COMPLETED'],
+  // BUG-005 (cas D/E) : l'annulation reste possible après l'arrivée du laveur
+  // et après le début du lavage — les frais éventuels sont calculés côté
+  // serveur par applyCancellationFinancials (settings `cancellation_fee`,
+  // défaut 0 = remboursement intégral tant que la politique n'est pas validée).
+  ARRIVED: ['IN_PROGRESS', 'CANCELLED'],
+  IN_PROGRESS: ['COMPLETED', 'CANCELLED'],
   COMPLETED: [], // terminal
   CANCELLED: [], // terminal
 };
@@ -528,6 +577,26 @@ export async function PATCH(request: NextRequest) {
         );
       }
 
+      // BUG-001 : un laveur non validé par l'administration ne peut pas
+      // accepter de prestations (cohérent avec le pool de notification des
+      // nouvelles commandes, déjà filtré sur isVerified).
+      if (isSelfAssign && !washer.isVerified) {
+        return NextResponse.json(
+          { error: 'Votre compte laveur est en cours de validation. Vous pourrez accepter des prestations une fois validé par SOCLINE.' },
+          { status: 403 }
+        );
+      }
+
+      // BUG-007 : commission espèces impayée → les NOUVELLES acceptations sont
+      // bloquées (les retraits le sont déjà). Le laveur doit régulariser depuis
+      // son portefeuille avant de reprendre l'activité.
+      if (isSelfAssign && washer.cashDebt > 0) {
+        return NextResponse.json(
+          { error: `Commission espèces non réglée (${washer.cashDebt.toLocaleString('fr-FR')} XOF). Réglez-la depuis votre portefeuille pour accepter de nouvelles prestations.` },
+          { status: 403 }
+        );
+      }
+
       if (isSelfAssign) {
         // The washer accepts a PENDING order → assign themselves.
         // Any body washerId is IGNORED (only admins may reassign).
@@ -540,13 +609,24 @@ export async function PATCH(request: NextRequest) {
         if (!isOwnCancel) {
           return NextResponse.json({ error: 'Accès non autorisé' }, { status: 403 });
         }
-        resolvedCancelReason = 'Annulée par le laveur';
+        // BUG-005 §5.2 : motif OBLIGATOIRE — conservé dans l'historique de la
+        // commande (cancelReason) et consultable par l'administration.
+        const washerReason = typeof cancelReason === 'string' ? cancelReason.trim() : '';
+        if (!washerReason) {
+          return NextResponse.json(
+            { error: 'Motif d\'annulation obligatoire (panne, urgence, indisponibilité…).' },
+            { status: 400 }
+          );
+        }
+        resolvedCancelReason = `Annulée par le laveur : ${washerReason}`;
       }
     } else if (session.role === 'CLIENT') {
+      // BUG-005 §5.1 : annulation possible à toutes les phases (cas A à E) ;
+      // les frais éventuels (après départ/arrivée) sont déterminés côté serveur.
       const isOwnCancel =
         existingOrder.clientId === session.id &&
         status === 'CANCELLED' &&
-        ['PENDING', 'ACCEPTED'].includes(existingOrder.status);
+        ['PENDING', 'ACCEPTED', 'EN_ROUTE', 'ARRIVED', 'IN_PROGRESS'].includes(existingOrder.status);
 
       if (!isOwnCancel) {
         return NextResponse.json({ error: 'Accès non autorisé' }, { status: 403 });
@@ -688,7 +768,14 @@ export async function PATCH(request: NextRequest) {
     // effectivement créditée.
     const notifiedAmount = isCompletion ? (isCash ? washValue : washerAmount) : 0;
 
-    const order = await db.$transaction(async (tx) => {
+    // BUG-007 : échéance de régularisation posée en même temps que la dette de
+    // commission (1 à 3 h, configurable — settings `commission_deadline_hours`).
+    const commissionDeadline =
+      cashDebtIncrement > 0
+        ? new Date(Date.now() + (await getCommissionDeadlineHours()) * 3_600_000)
+        : null;
+
+    const txOutcome = await db.$transaction(async (tx) => {
       const updatedOrder = await tx.order.update({
         where: { id: orderId },
         data: {
@@ -705,6 +792,36 @@ export async function PATCH(request: NextRequest) {
           washer: { include: { user: { select: { name: true, phone: true } } } },
         },
       });
+
+      // -----------------------------------------------------------------
+      // BUG-005 : conséquences financières de l'annulation (remboursement
+      // client, frais éventuels, compensation laveur) — dans la MÊME
+      // transaction que le changement de statut, anti-double intégré.
+      // -----------------------------------------------------------------
+      // BUG-005 : résultat transporté via le retour de la transaction (le CFA
+      // de TypeScript ne suit pas les affectations dans les closures).
+      let cancellationFinancials: CancellationFinancialsResult | null = null;
+      if (status === 'CANCELLED') {
+        cancellationFinancials = await applyCancellationFinancials(tx, {
+          orderId,
+          orderNumber: existingOrder.orderNumber,
+          clientId: existingOrder.clientId,
+          statusBefore: existingOrder.status,
+          cancelledBy: (session.role === 'WASHER' || session.role === 'ADMIN' ? session.role : 'CLIENT') as CancelActor,
+          payment: existingOrder.payment
+            ? {
+                id: existingOrder.payment.id,
+                method: existingOrder.payment.method,
+                status: existingOrder.payment.status,
+                amount: existingOrder.payment.amount,
+              }
+            : null,
+          isPrepaid: Boolean(existingOrder.isSubscriptionOrder || existingOrder.isCompanyOrder),
+          washerId: existingOrder.washerId,
+          promoCode: existingOrder.promoCode,
+          reason: resolvedCancelReason || (typeof cancelReason === 'string' ? cancelReason : null),
+        });
+      }
 
       // Validation de la séance abonnement — même transaction que la
       // complétion (remplace l'ancien appel dédié /api/subscriptions/validate
@@ -765,7 +882,13 @@ export async function PATCH(request: NextRequest) {
               ? { totalEarnings: { increment: washerAmount } }
               : {}),
             ...(cashDebtIncrement > 0
-              ? { cashDebt: { increment: cashDebtIncrement } }
+              ? {
+                  cashDebt: { increment: cashDebtIncrement },
+                  // BUG-007 : échéance de régularisation (1 à 3 h) affichée
+                  // dans le portefeuille ; expiration → réattribution
+                  // automatique (scheduler commission-deadline-scheduler).
+                  ...(commissionDeadline ? { commissionDueAt: commissionDeadline } : {}),
+                }
               : {}),
           },
         });
@@ -778,10 +901,41 @@ export async function PATCH(request: NextRequest) {
           where: { id: updatedOrder.payment.id },
           data: { status: 'COMPLETED' },
         });
+
+        // -------------------------------------------------------------
+        // BUG-008 : trace du paiement en espèces dans l'historique du
+        // portefeuille CLIENT (sans toucher au solde — l'argent n'est jamais
+        // passé par le portefeuille). Anti-doublon par recherche existante.
+        // -------------------------------------------------------------
+        const alreadyTraced = await tx.walletTransaction.findFirst({
+          where: { orderId, type: 'CASH_PAYMENT', status: 'COMPLETED' },
+        });
+        if (!alreadyTraced) {
+          const clientWallet = await tx.wallet.upsert({
+            where: { userId: updatedOrder.clientId },
+            update: {},
+            create: { userId: updatedOrder.clientId },
+          });
+          await tx.walletTransaction.create({
+            data: {
+              walletId: clientWallet.id,
+              type: 'CASH_PAYMENT',
+              amount: updatedOrder.payment.amount,
+              status: 'COMPLETED',
+              orderId,
+              paymentMethod: 'Espèces',
+              description: `Paiement en espèces — commande ${updatedOrder.orderNumber}${updatedOrder.washer?.user?.name ? ` remis à ${updatedOrder.washer.user.name}` : ''}`,
+              balanceAfter: clientWallet.balance,
+            },
+          });
+        }
       }
 
-      return updatedOrder;
+      return { order: updatedOrder, cancellationFinancials };
     });
+
+    const order = txOutcome.order;
+    const cancellationFinancials = txOutcome.cancellationFinancials;
 
     // Create conversation if order is accepted
     if (status === 'ACCEPTED' && order.washerId && order.clientId) {
@@ -814,6 +968,32 @@ export async function PATCH(request: NextRequest) {
 
     // Persistent step notification for the client (and the washer when the
     // client cancels or the washer gets credited) — best-effort, never blocks.
+    // BUG-005 : notifications financières de l'annulation (best-effort).
+    if (status === 'CANCELLED' && cancellationFinancials) {
+      try {
+        if (cancellationFinancials.refundAmount > 0) {
+          await notify({
+            userId: order.clientId,
+            title: 'Remboursement reçu 💰',
+            message: `${Math.round(cancellationFinancials.refundAmount).toLocaleString('fr-FR')} XOF ont été remboursés sur votre portefeuille (commande ${order.orderNumber}).`,
+            type: 'payment',
+            data: { orderId: order.id, refund: cancellationFinancials.refundAmount },
+          });
+        }
+        if (cancellationFinancials.washerCompensation > 0 && order.washer?.userId) {
+          await notify({
+            userId: order.washer.userId,
+            title: 'Compensation de déplacement 🚗',
+            message: `${Math.round(cancellationFinancials.washerCompensation).toLocaleString('fr-FR')} XOF crédités sur vos gains (déplacement de la commande ${order.orderNumber} annulée).`,
+            type: 'payment',
+            data: { orderId: order.id, compensation: cancellationFinancials.washerCompensation },
+          });
+        }
+      } catch (error) {
+        console.warn('[Orders] notification d\'annulation échouée :', error);
+      }
+    }
+
     await notifyOrderStatusChange(order, {
       actorRole: session.role as 'WASHER' | 'CLIENT' | 'ADMIN',
       isSubscriptionOrder,
