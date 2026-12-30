@@ -2,6 +2,13 @@ import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/lib/db';
 import { requireAuth } from '@/lib/auth';
 import { computePartnerLevel, commissionForLevel } from '@/lib/washer-level';
+import { notify } from '@/lib/notify';
+import {
+  applyCancellationFinancials,
+  type CancellationFinancialsResult,
+  type CancelActor,
+} from '@/lib/order-cancellation';
+import { getCommissionDeadlineHours } from '@/lib/commission';
 import { emitRealtime } from '@/lib/realtime';
 import { notifyOrderStatusChange } from '@/lib/order-notifications';
 
@@ -62,8 +69,11 @@ const ORDER_TRANSITIONS: Record<string, string[]> = {
   PENDING: ['ACCEPTED', 'CANCELLED'],
   ACCEPTED: ['EN_ROUTE', 'CANCELLED'],
   EN_ROUTE: ['ARRIVED', 'CANCELLED'],
-  ARRIVED: ['IN_PROGRESS'],
-  IN_PROGRESS: ['COMPLETED'],
+  // BUG-005 (cas D/E) : l'annulation reste possible après l'arrivée du laveur
+  // et après le début du lavage — frais éventuels calculés côté serveur
+  // (settings `cancellation_fee`, défaut 0 = remboursement intégral).
+  ARRIVED: ['IN_PROGRESS', 'CANCELLED'],
+  IN_PROGRESS: ['COMPLETED', 'CANCELLED'],
   COMPLETED: [], // terminal
   CANCELLED: [], // terminal
 };
@@ -145,6 +155,32 @@ export async function PATCH(
       const isOwnCancel =
         status === 'CANCELLED' && isOwnOrder && ['ACCEPTED', 'EN_ROUTE'].includes(existingOrder.status);
 
+      // Availability is enforced SERVER-SIDE (parity with PATCH /api/orders):
+      // an offline washer cannot grab jobs from the pool.
+      if (isSelfAssign && !washer.isAvailable) {
+        return NextResponse.json(
+          { success: false, error: 'Vous êtes hors ligne. Passez « En ligne » pour accepter des commandes.' },
+          { status: 403 }
+        );
+      }
+
+      // BUG-001 : un laveur non validé par l'administration ne peut pas
+      // accepter de prestations.
+      if (isSelfAssign && !washer.isVerified) {
+        return NextResponse.json(
+          { success: false, error: 'Votre compte laveur est en cours de validation. Vous pourrez accepter des prestations une fois validé par SOCLINE.' },
+          { status: 403 }
+        );
+      }
+
+      // BUG-007 : commission espèces impayée → nouvelles acceptations bloquées.
+      if (isSelfAssign && washer.cashDebt > 0) {
+        return NextResponse.json(
+          { success: false, error: `Commission espèces non réglée (${washer.cashDebt.toLocaleString('fr-FR')} XOF). Réglez-la depuis votre portefeuille pour accepter de nouvelles prestations.` },
+          { status: 403 }
+        );
+      }
+
       if (isSelfAssign) {
         // Accepting a PENDING order assigns the accepting washer — a raw
         // body washerId is never trusted (only admins may reassign).
@@ -163,13 +199,24 @@ export async function PATCH(
             { status: 403 }
           );
         }
-        resolvedCancelReason = 'Annulée par le laveur';
+        // BUG-005 §5.2 : motif OBLIGATOIRE — conservé dans l'historique de la
+        // commande (cancelReason) et consultable par l'administration.
+        const washerReason = typeof cancelReason === 'string' ? cancelReason.trim() : '';
+        if (!washerReason) {
+          return NextResponse.json(
+            { success: false, error: 'Motif d\'annulation obligatoire (panne, urgence, indisponibilité…).' },
+            { status: 400 }
+          );
+        }
+        resolvedCancelReason = `Annulée par le laveur : ${washerReason}`;
       }
     } else if (session.role === 'CLIENT') {
+      // BUG-005 §5.1 : annulation possible à toutes les phases (cas A à E) ;
+      // les frais éventuels (après départ/arrivée) sont déterminés côté serveur.
       const isOwnCancel =
         existingOrder.clientId === session.id &&
         status === 'CANCELLED' &&
-        ['PENDING', 'ACCEPTED'].includes(existingOrder.status);
+        ['PENDING', 'ACCEPTED', 'EN_ROUTE', 'ARRIVED', 'IN_PROGRESS'].includes(existingOrder.status);
 
       if (!isOwnCancel) {
         return NextResponse.json(
@@ -303,7 +350,14 @@ export async function PATCH(
     // effectivement créditée.
     const notifiedAmount = isCompletion ? (isCash ? totalPrice : washerAmount) : 0;
 
-    const order = await db.$transaction(async (tx) => {
+    // BUG-007 : échéance de régularisation posée en même temps que la dette de
+    // commission (1 à 3 h, configurable — settings `commission_deadline_hours`).
+    const commissionDeadline =
+      cashDebtIncrement > 0
+        ? new Date(Date.now() + (await getCommissionDeadlineHours()) * 3_600_000)
+        : null;
+
+    const txOutcome = await db.$transaction(async (tx) => {
       const updatedOrder = await tx.order.update({
         where: { id: orderId },
         data: updateData,
@@ -319,6 +373,36 @@ export async function PATCH(
         },
       });
 
+      // -----------------------------------------------------------------
+      // BUG-005 : conséquences financières de l'annulation (remboursement
+      // client, frais éventuels, compensation laveur) — dans la MÊME
+      // transaction que le changement de statut, anti-double intégré.
+      // -----------------------------------------------------------------
+      // BUG-005 : résultat transporté via le retour de la transaction (le CFA
+      // de TypeScript ne suit pas les affectations dans les closures).
+      let cancellationFinancials: CancellationFinancialsResult | null = null;
+      if (status === 'CANCELLED') {
+        cancellationFinancials = await applyCancellationFinancials(tx, {
+          orderId,
+          orderNumber: existingOrder.orderNumber,
+          clientId: existingOrder.clientId,
+          statusBefore: existingOrder.status,
+          cancelledBy: (session.role === 'WASHER' || session.role === 'ADMIN' ? session.role : 'CLIENT') as CancelActor,
+          payment: existingOrder.payment
+            ? {
+                id: existingOrder.payment.id,
+                method: existingOrder.payment.method,
+                status: existingOrder.payment.status,
+                amount: existingOrder.payment.amount,
+              }
+            : null,
+          isPrepaid: Boolean(existingOrder.isSubscriptionOrder || existingOrder.isCompanyOrder),
+          washerId: existingOrder.washerId,
+          promoCode: existingOrder.promoCode,
+          reason: resolvedCancelReason || (typeof cancelReason === 'string' ? cancelReason : null),
+        });
+      }
+
       // Credit the washer: completedJobs always; totalEarnings ONLY for
       // WALLET-paid orders (CASH money never enters the app balance — the
       // washer already holds it physically). For CASH orders the platform
@@ -332,7 +416,11 @@ export async function PATCH(
               ? { totalEarnings: { increment: washerAmount } }
               : {}),
             ...(cashDebtIncrement > 0
-              ? { cashDebt: { increment: cashDebtIncrement } }
+              ? {
+                  cashDebt: { increment: cashDebtIncrement },
+                  // BUG-007 : échéance de régularisation (1 à 3 h).
+                  ...(commissionDeadline ? { commissionDueAt: commissionDeadline } : {}),
+                }
               : {}),
           },
         });
@@ -345,10 +433,40 @@ export async function PATCH(
           where: { id: updatedOrder.payment.id },
           data: { status: 'COMPLETED' },
         });
+
+        // -------------------------------------------------------------
+        // BUG-008 : trace du paiement en espèces dans l'historique du
+        // portefeuille CLIENT (sans toucher au solde). Anti-doublon.
+        // -------------------------------------------------------------
+        const alreadyTraced = await tx.walletTransaction.findFirst({
+          where: { orderId, type: 'CASH_PAYMENT', status: 'COMPLETED' },
+        });
+        if (!alreadyTraced) {
+          const clientWallet = await tx.wallet.upsert({
+            where: { userId: updatedOrder.clientId },
+            update: {},
+            create: { userId: updatedOrder.clientId },
+          });
+          await tx.walletTransaction.create({
+            data: {
+              walletId: clientWallet.id,
+              type: 'CASH_PAYMENT',
+              amount: updatedOrder.payment.amount,
+              status: 'COMPLETED',
+              orderId,
+              paymentMethod: 'Espèces',
+              description: `Paiement en espèces — commande ${updatedOrder.orderNumber}${updatedOrder.washer?.user?.name ? ` remis à ${updatedOrder.washer.user.name}` : ''}`,
+              balanceAfter: clientWallet.balance,
+            },
+          });
+        }
       }
 
-      return updatedOrder;
+      return { order: updatedOrder, cancellationFinancials };
     });
+
+    const order = txOutcome.order;
+    const cancellationFinancials = txOutcome.cancellationFinancials;
 
     // Create tracking event (kept from the original route behavior)
     await db.trackingEvent.create({
@@ -390,6 +508,32 @@ export async function PATCH(
 
     // Persistent step notification for the client (and the washer when the
     // client cancels or the washer gets credited) — best-effort, never blocks.
+    // BUG-005 : notifications financières de l'annulation (best-effort).
+    if (status === 'CANCELLED' && cancellationFinancials) {
+      try {
+        if (cancellationFinancials.refundAmount > 0) {
+          await notify({
+            userId: order.clientId,
+            title: 'Remboursement reçu 💰',
+            message: `${Math.round(cancellationFinancials.refundAmount).toLocaleString('fr-FR')} XOF ont été remboursés sur votre portefeuille (commande ${order.orderNumber}).`,
+            type: 'payment',
+            data: { orderId: order.id, refund: cancellationFinancials.refundAmount },
+          });
+        }
+        if (cancellationFinancials.washerCompensation > 0 && order.washer?.userId) {
+          await notify({
+            userId: order.washer.userId,
+            title: 'Compensation de déplacement 🚗',
+            message: `${Math.round(cancellationFinancials.washerCompensation).toLocaleString('fr-FR')} XOF crédités sur vos gains (déplacement de la commande ${order.orderNumber} annulée).`,
+            type: 'payment',
+            data: { orderId: order.id, compensation: cancellationFinancials.washerCompensation },
+          });
+        }
+      } catch (error) {
+        console.warn('[Orders] notification d\'annulation échouée :', error);
+      }
+    }
+
     await notifyOrderStatusChange(order, {
       actorRole: session.role as 'WASHER' | 'CLIENT' | 'ADMIN',
       ...(isCompletion
