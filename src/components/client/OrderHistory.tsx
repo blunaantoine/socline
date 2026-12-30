@@ -244,7 +244,9 @@ function OrderCard({ order, onViewDetails }: { order: Order; onViewDetails: () =
 
         {order.status === 'COMPLETED' && !order.review && (
           <div className="px-4 pb-4">
-            <Button variant="outline" className="w-full border-[#FF9800] text-[#C2410C]">
+            {/* BUG-009 : le bouton ouvre le détail, qui contient désormais le
+                formulaire de notation (étoiles + commentaire + envoi). */}
+            <Button variant="outline" className="w-full border-[#FF9800] text-[#C2410C]" onClick={onViewDetails}>
               <Star className="w-4 h-4 mr-2" />
               Laisser un avis
             </Button>
@@ -255,7 +257,80 @@ function OrderCard({ order, onViewDetails }: { order: Order; onViewDetails: () =
   );
 }
 
+/**
+ * BUG-009 — Formulaire de notation réutilisable : le client peut noter une
+ * prestation terminée depuis l'historique (l'écran de fin de prestation reste
+ * inchangé). Même API que cet écran : POST /api/orders/[id]/review
+ * (validations serveur : seul le client de la commande, statut COMPLETED,
+ * un seul avis par commande).
+ */
+function ReviewForm({ order, onReviewed }: { order: Order; onReviewed: (review: any) => void }) {
+  const [rating, setRating] = useState(0);
+  const [comment, setComment] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [error, setError] = useState('');
+
+  const submit = async () => {
+    if (rating < 1) {
+      setError('Choisissez une note de 1 à 5 étoiles');
+      return;
+    }
+    setIsSubmitting(true);
+    setError('');
+    try {
+      const res = await fetch(`/api/orders/${order.id}/review`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ rating, comment }),
+      });
+      const data = await parseJsonResponse<any>(res);
+      if (data?.success) {
+        toast.success('Merci ! Votre avis a été enregistré.');
+        onReviewed(data.review);
+      } else {
+        setError(data?.error || 'Impossible d\'enregistrer votre avis.');
+      }
+    } catch {
+      setError('Erreur de connexion. Réessayez.');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="bg-white border border-[#E0E0E0] rounded-lg p-4 space-y-3">
+      <h4 className="font-semibold text-[#212121]">Notez votre expérience</h4>
+      <div className="flex items-center gap-1">
+        {[1, 2, 3, 4, 5].map((star) => (
+          <button
+            key={star}
+            type="button"
+            aria-label={`${star} étoile${star > 1 ? 's' : ''}`}
+            onClick={() => setRating(star)}
+          >
+            <Star className={`w-7 h-7 ${star <= rating ? 'text-[#FFC107] fill-[#FFC107]' : 'text-[#E0E0E0]'}`} />
+          </button>
+        ))}
+      </div>
+      <textarea
+        value={comment}
+        onChange={(e) => setComment(e.target.value)}
+        placeholder="Votre commentaire (facultatif)"
+        className="w-full min-h-[80px] p-3 border border-[#E0E0E0] rounded-lg text-sm focus:outline-none focus:border-[#C2410C]"
+      />
+      {error && <p className="text-xs text-red-600" role="alert">{error}</p>}
+      <Button className="w-full bg-[#C2410C] hover:bg-[#9A3412]" onClick={submit} disabled={isSubmitting}>
+        {isSubmitting ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Star className="w-4 h-4 mr-2" />}
+        Envoyer mon avis
+      </Button>
+    </div>
+  );
+}
+
 export function OrderDetails({ order, onClose }: { order: Order; onClose: () => void }) {
+  // BUG-009 : avis local — mis à jour après soumission pour afficher la
+  // confirmation sans dépendre du rafraîchissement du parent.
+  const [currentReview, setCurrentReview] = useState<any>(order.review ?? null);
   const formatDate = (dateStr: string) => {
     return new Date(dateStr).toLocaleDateString('fr-FR', {
       weekday: 'long',
@@ -508,8 +583,9 @@ export function OrderDetails({ order, onClose }: { order: Order; onClose: () => 
           </div>
         </div>
 
-        {/* Review */}
-        {order.review && (
+        {/* Review — BUG-009 : formulaire de notation disponible depuis
+            l'historique, même après avoir quitté l'écran de fin de prestation. */}
+        {currentReview ? (
           <div className="bg-white border border-[#E0E0E0] rounded-lg p-4">
             <h4 className="font-semibold text-[#212121] mb-2">Votre avis</h4>
             <div className="flex items-center gap-1 mb-2">
@@ -517,18 +593,20 @@ export function OrderDetails({ order, onClose }: { order: Order; onClose: () => 
                 <Star
                   key={star}
                   className={`w-5 h-5 ${
-                    star <= order.review!.rating
+                    star <= currentReview.rating
                       ? 'text-[#FFC107] fill-[#FFC107]'
                       : 'text-[#E0E0E0]'
                   }`}
                 />
               ))}
             </div>
-            {order.review.comment && (
-              <p className="text-sm text-[#757575] italic">"{order.review.comment}"</p>
+            {currentReview.comment && (
+              <p className="text-sm text-[#757575] italic">"{currentReview.comment}"</p>
             )}
           </div>
-        )}
+        ) : order.status === 'COMPLETED' ? (
+          <ReviewForm order={order} onReviewed={setCurrentReview} />
+        ) : null}
 
         {/* Price Summary */}
         <div className="bg-[#FAFAFA] rounded-lg p-4 space-y-2">
@@ -557,12 +635,6 @@ export function OrderDetails({ order, onClose }: { order: Order; onClose: () => 
 
       {/* Actions */}
       <div className="p-4 border-t border-[#E0E0E0] space-y-2">
-        {order.status === 'COMPLETED' && !order.review && (
-          <Button className="w-full bg-[#C2410C] hover:bg-[#9A3412]">
-            <Star className="w-4 h-4 mr-2" />
-            Laisser un avis
-          </Button>
-        )}
         <Button variant="outline" className="w-full" onClick={onClose}>
           Fermer
         </Button>
