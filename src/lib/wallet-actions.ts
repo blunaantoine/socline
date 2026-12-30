@@ -21,6 +21,7 @@ export interface ProcessResult {
     | 'ALREADY_PROCESSED'
     | 'NOT_A_DEPOSIT'
     | 'INSUFFICIENT_EARNINGS'
+    | 'COMMISSION_DEBT'
     | 'ERROR';
   error?: string;
 }
@@ -171,6 +172,17 @@ export async function processWithdrawal(
       if (flip.count === 0) return { code: 'ALREADY_PROCESSED' as const };
 
       if (action === 'approve') {
+        // BUG-007 : revalidation serveur À l'approbation — une commission
+        // espèces impayée bloque le retrait même si la demande avait été
+        // créée avant l'apparition de la dette.
+        const current = await tx.washer.findUnique({
+          where: { id: withdrawal.washerId },
+          select: { cashDebt: true },
+        });
+        if (current && current.cashDebt > 0) {
+          throw new Error('COMMISSION_DEBT');
+        }
+
         const washer = await tx.washer.update({
           where: { id: withdrawal.washerId },
           data: { totalEarnings: { decrement: withdrawal.amount } },
@@ -212,6 +224,13 @@ export async function processWithdrawal(
         ok: false,
         code: 'INSUFFICIENT_EARNINGS',
         error: 'Solde insuffisant sur les gains du laveur (déjà retiré ?)',
+      };
+    }
+    if (error instanceof Error && error.message === 'COMMISSION_DEBT') {
+      return {
+        ok: false,
+        code: 'COMMISSION_DEBT',
+        error: 'Commission espèces non réglée : le retrait reste bloqué jusqu\u2019à la régularisation.',
       };
     }
     console.error('[WalletActions] processWithdrawal error:', error);

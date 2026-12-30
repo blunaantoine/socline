@@ -39,6 +39,8 @@ export interface Washer {
   completedJobs: number;
   /** Commission espèces due à Socline (champ Prisma Washer.cashDebt, défaut 0). */
   cashDebt?: number;
+  /** Échéance de régularisation de la commission espèces (BUG-007), ISO string. */
+  commissionDueAt?: string | null;
   // Computed/aggregated stats (optional - returned by some endpoints, not the Prisma model)
   todayEarnings?: number;
   todayJobs?: number;
