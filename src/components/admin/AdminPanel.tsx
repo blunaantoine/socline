@@ -37,7 +37,7 @@ import {
   TrendingUp, Clock, Star, Settings, Bell, Plus,
   CheckCircle, XCircle, AlertCircle, Search,
   ChevronDown, Download, Eye, Edit, Trash2, Tag,
-  RefreshCw, Loader2, ArrowLeft, LogOut, Percent, Wallet, Phone, Image as ImageIcon, Move, Banknote, Receipt, Video as VideoIcon, Film, Building2, CreditCard, Copy, Headphones
+  RefreshCw, Loader2, ArrowLeft, LogOut, Percent, Wallet, Phone, Image as ImageIcon, Move, Banknote, Receipt, Video as VideoIcon, Film, Building2, CreditCard, Copy, Headphones, Undo2
 } from 'lucide-react';
 import { AdminSupportTickets } from '@/components/admin/AdminSupportTickets';import { AdminContentSlides } from '@/components/admin/AdminContentSlides';
 
@@ -359,6 +359,31 @@ interface Withdrawal {
   };
 }
 
+// Demande de remboursement client (annulation de commande) — RÈGLE 2026-12 :
+// aucune commande annulée ne rembourse automatiquement le portefeuille ;
+// l'admin valide (crédit) ou rejette (aucun mouvement) chaque demande.
+interface RefundRequestData {
+  id: string;
+  orderId: string;
+  clientId: string;
+  amount: number;
+  fee: number;
+  status: string;
+  reason: string | null;
+  createdAt: string;
+  client?: {
+    id: string;
+    name: string;
+    phone: string;
+  };
+  order?: {
+    id: string;
+    orderNumber: string;
+    cancelReason: string | null;
+    cancelledBy: string | null;
+  };
+}
+
 export function AdminPanel() {
   const { user, logout } = useAuthStore();
   // setView available if needed for navigation
@@ -377,6 +402,9 @@ export function AdminPanel() {
   const [promotions, setPromotions] = useState<Promotion[]>([]);
   const [deposits, setDeposits] = useState<Deposit[]>([]);
   const [withdrawals, setWithdrawals] = useState<Withdrawal[]>([]);
+  // Demandes de remboursement en attente (annulations de commandes payées
+  // par portefeuille) — validation admin obligatoire (règle 2026-12).
+  const [refunds, setRefunds] = useState<RefundRequestData[]>([]);
   // Stations de lavage — gérées séparément des laveurs indépendants
   const [stations, setStations] = useState<any[]>([]);
   const [statusFilter, setStatusFilter] = useState('all');
@@ -537,6 +565,24 @@ export function AdminPanel() {
     }
   }, []);
 
+  // Fetch remboursements en attente (validation admin, règle 2026-12)
+  const fetchRefunds = useCallback(async (background = false) => {
+    if (!background) setIsLoading(true);
+    try {
+      const res = await fetch('/api/admin/refunds?status=PENDING');
+      const data = await parseJsonResponse<any>(res);
+      if (!data) return;
+
+      if (data.success) {
+        setRefunds(data.refunds);
+      }
+    } catch (error) {
+      console.error('Fetch refunds error:', error);
+    } finally {
+      if (!background) setIsLoading(false);
+    }
+  }, []);
+
   // Fetch stations — liste admin des stations de lavage
   const fetchStations = useCallback(async (background = false) => {
     if (!background) setIsLoading(true);
@@ -575,6 +621,8 @@ export function AdminPanel() {
         fetchDeposits(background);
       } else if (subTab === 'withdrawals') {
         fetchWithdrawals(background);
+      } else if (subTab === 'refunds') {
+        fetchRefunds(background);
       } else if (subTab === 'stations') {
         fetchStations(background);
       } else if (subTab === 'operators') {
@@ -585,7 +633,7 @@ export function AdminPanel() {
     } else if (activeTab === 'deposits') {
       fetchDeposits(background);
     }
-  }, [activeTab, subTab, fetchStats, fetchOrders, fetchUsers, fetchWashers, fetchPromotions, fetchDeposits, fetchWithdrawals, fetchStations]);
+  }, [activeTab, subTab, fetchStats, fetchOrders, fetchUsers, fetchWashers, fetchPromotions, fetchDeposits, fetchWithdrawals, fetchRefunds, fetchStations]);
 
   // Auto-sync : rafraîchit l'onglet actif toutes les 30 s, au retour sur
   // l'app et à chaque changement d'onglet/filtre (chargement visible).
@@ -596,7 +644,8 @@ export function AdminPanel() {
   const refreshBadges = useCallback((source: RefreshSource = 'initial') => {
     fetchDeposits(source !== 'initial');
     fetchWithdrawals(source !== 'initial');
-  }, [fetchDeposits, fetchWithdrawals]);
+    fetchRefunds(source !== 'initial');
+  }, [fetchDeposits, fetchWithdrawals, fetchRefunds]);
 
   useAutoRefresh(refreshBadges, 45000);
 
@@ -684,7 +733,7 @@ export function AdminPanel() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ withdrawalId, action }),
       });
-      
+
       const data = await parseJsonResponse<any>(res);
       if (!data) {
         toast.error('Aucune réponse du serveur — réessayez');
@@ -693,6 +742,36 @@ export function AdminPanel() {
       if (data.success) {
         toast.success(action === 'approve' ? 'Retrait approuvé' : 'Retrait rejeté');
         fetchWithdrawals();
+      } else {
+        toast.error(data.error || 'Erreur');
+      }
+    } catch (error) {
+      toast.error('Erreur lors du traitement');
+    }
+  };
+
+  // Handle refund action (validation admin des remboursements, règle 2026-12) :
+  // approve → crédit portefeuille client ; reject → aucun mouvement d'argent.
+  const handleRefundAction = async (refundId: string, action: 'approve' | 'reject') => {
+    try {
+      const res = await fetch('/api/admin/refunds', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ refundId, action }),
+      });
+
+      const data = await parseJsonResponse<any>(res);
+      if (!data) {
+        toast.error('Aucune réponse du serveur — réessayez');
+        return;
+      }
+      if (data.success) {
+        toast.success(
+          action === 'approve'
+            ? 'Remboursement validé — portefeuille client crédité'
+            : 'Remboursement rejeté'
+        );
+        fetchRefunds();
       } else {
         toast.error(data.error || 'Erreur');
       }
@@ -842,6 +921,7 @@ export function AdminPanel() {
                   {subTab === 'companies' && 'Entreprises'}
                   {subTab === 'deposits' && 'Demandes de recharge'}
                   {subTab === 'withdrawals' && 'Retraits Laveurs'}
+                  {subTab === 'refunds' && 'Remboursements'}
                   {subTab === 'stations' && 'Stations de Lavage'}
                   {subTab === 'transactions' && 'Historique des transactions'}
                   {subTab === 'subscription-plans' && 'Forfaits Abonnements'}
@@ -871,6 +951,14 @@ export function AdminPanel() {
                   isLoading={isLoading}
                   onRefresh={fetchWithdrawals}
                   onAction={handleWithdrawalAction}
+                />
+              )}
+              {subTab === 'refunds' && (
+                <AdminRefunds
+                  refunds={refunds}
+                  isLoading={isLoading}
+                  onRefresh={fetchRefunds}
+                  onAction={handleRefundAction}
                 />
               )}
               {subTab === 'stations' && (
@@ -906,6 +994,7 @@ export function AdminPanel() {
             <AdminPlusMenu
               depositsCount={deposits.filter(d => d.status === 'PENDING').length}
               withdrawalsCount={withdrawals.filter(w => w.status === 'PENDING').length}
+              refundsCount={refunds.filter(r => r.status === 'PENDING').length}
               onSelect={setSubTab}
             />
           )
@@ -2608,9 +2697,10 @@ function AdminFinances({ stats }: { stats: Stats | null }) {
 }
 
 // Admin Plus Menu - Main menu for "Plus" tab
-function AdminPlusMenu({ depositsCount, withdrawalsCount, onSelect }: {
+function AdminPlusMenu({ depositsCount, withdrawalsCount, refundsCount, onSelect }: {
   depositsCount: number;
   withdrawalsCount: number;
+  refundsCount: number;
   onSelect: (tab: string) => void;
 }) {
   const { logout } = useAuthStore();
@@ -2623,6 +2713,14 @@ function AdminPlusMenu({ depositsCount, withdrawalsCount, onSelect }: {
       description: 'Valider les rechargements de portefeuille',
       badge: depositsCount > 0 ? depositsCount : undefined,
       color: '#4CAF50',
+    },
+    {
+      id: 'refunds',
+      icon: Undo2,
+      label: 'Remboursements',
+      description: 'Valider les remboursements des commandes annulées (payées par portefeuille)',
+      badge: refundsCount > 0 ? refundsCount : undefined,
+      color: '#009688',
     },
     {
       id: 'withdrawals',
@@ -4418,6 +4516,109 @@ function AdminWithdrawals({ withdrawals, isLoading, onRefresh, onAction }: {
         <div className="bg-white rounded-2xl p-8 text-center">
           <Banknote className="w-12 h-12 text-soft mx-auto mb-3" />
           <p className="text-soft">Aucune demande de retrait en attente</p>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// Admin Refunds — validation OBLIGATOIRE des remboursements (règle 2026-12).
+// Une demande n'existe que si la commande annulée a été payée par
+// PORTEFEUILLE (argent réellement prélevé) : les paiements en espèces ne
+// génèrent jamais de remboursement. Valider → crédit portefeuille client ;
+// Rejeter → aucun mouvement d'argent, décision tracée.
+function AdminRefunds({ refunds, isLoading, onRefresh, onAction }: {
+  refunds: RefundRequestData[];
+  isLoading: boolean;
+  onRefresh: () => void;
+  onAction: (id: string, action: 'approve' | 'reject') => void;
+}) {
+  return (
+    <div className="p-4 space-y-4">
+      <div className="flex items-center justify-between">
+        <h2 className="font-semibold text-lg text-ink">Demandes de remboursement</h2>
+        <button onClick={onRefresh} disabled={isLoading} className="w-10 h-10 rounded-md border border-line bg-white flex items-center justify-center text-soft hover:bg-app" aria-label="Rafraîchir">
+          <RefreshCw className={`w-4 h-4 ${isLoading ? 'animate-spin' : ''}`} />
+        </button>
+      </div>
+
+      <div className="bg-blue-50 border border-blue-200 rounded-lg p-3 text-xs text-blue-800">
+        Chaque remboursement doit être validé par l'administration avant d'être crédité au client.
+        Un remboursement ne concerne que les commandes payées par portefeuille — les paiements en
+        espèces ne sont jamais remboursés.
+      </div>
+
+      {isLoading ? (
+        <div className="flex justify-center py-8">
+          <Loader2 className="w-8 h-8 text-brand-ink animate-spin" />
+        </div>
+      ) : refunds.length > 0 ? (
+        <div className="space-y-3">
+          {refunds.map((refund) => (
+            <Card key={refund.id} className="border border-line shadow-none py-0 gap-0">
+              <CardContent className="p-4">
+                <div className="flex justify-between items-start mb-3">
+                  <div className="flex-1">
+                    <div className="flex items-center gap-2 mb-1">
+                      <h3 className="font-medium text-ink">{refund.client?.name || 'Client'}</h3>
+                      <Badge className="bg-amber-50 text-amber-800">En attente</Badge>
+                    </div>
+                    <p className="text-xs text-soft">{refund.client?.phone || 'N/A'}</p>
+                  </div>
+                  <div className="text-right">
+                    <p className="text-xl font-bold text-soft">{refund.amount.toLocaleString('fr-FR')} XOF</p>
+                    {refund.fee > 0 && (
+                      <p className="text-xs text-soft">frais retenus : {refund.fee.toLocaleString('fr-FR')} XOF</p>
+                    )}
+                  </div>
+                </div>
+
+                <div className="bg-app rounded-lg p-3 space-y-2 mb-3">
+                  <div className="flex items-center gap-2">
+                    <Receipt className="w-4 h-4 text-soft" />
+                    <span className="text-sm text-ink">Commande {refund.order?.orderNumber || refund.orderId}</span>
+                  </div>
+                  {refund.reason && (
+                    <div className="flex items-center gap-2">
+                      <AlertCircle className="w-4 h-4 text-soft flex-shrink-0" />
+                      <span className="text-sm text-ink">{refund.reason}</span>
+                    </div>
+                  )}
+                  <div className="text-xs text-soft">
+                    Demandée le {new Date(refund.createdAt).toLocaleString('fr-FR', {
+                      day: 'numeric',
+                      month: 'short',
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    })}
+                  </div>
+                </div>
+
+                <div className="flex gap-2">
+                  <Button
+                    className="flex-1 bg-brand-ink hover:bg-brand-ink-strong"
+                    onClick={() => onAction(refund.id, 'approve')}
+                  >
+                    <CheckCircle className="w-4 h-4 mr-2" />
+                    Valider le remboursement
+                  </Button>
+                  <Button
+                    variant="destructive"
+                    className="flex-1"
+                    onClick={() => onAction(refund.id, 'reject')}
+                  >
+                    <XCircle className="w-4 h-4 mr-2" />
+                    Rejeter
+                  </Button>
+                </div>
+              </CardContent>
+            </Card>
+          ))}
+        </div>
+      ) : (
+        <div className="bg-white rounded-2xl p-8 text-center">
+          <Undo2 className="w-12 h-12 text-soft mx-auto mb-3" />
+          <p className="text-soft">Aucune demande de remboursement en attente</p>
         </div>
       )}
     </div>

@@ -715,6 +715,48 @@ export function OrderTracking({ order, onBack }: OrderTrackingProps) {
           </div>
         )}
 
+        {/* RÈGLE 2026-12 : statut du remboursement (commande annulée payée
+            par portefeuille) — la demande est validée par l'administration
+            avant d'être crédée. Espèces/prépayé → aucun bloc affiché. */}
+        {order.status === 'CANCELLED' && (order as any).refundAmount > 0 && (
+          <div className="bg-blue-50 border border-blue-200 rounded-lg p-4 flex items-start gap-3">
+            {((order as any).refundStatus ?? 'PENDING') === 'PENDING' ? (
+              <>
+                <Clock className="w-5 h-5 text-blue-600 flex-shrink-0 mt-0.5" />
+                <div>
+                  <p className="font-medium text-blue-800">Remboursement en attente de validation</p>
+                  <p className="text-sm text-blue-700">
+                    {Math.round((order as any).refundAmount).toLocaleString('fr-FR')} XOF seront crédités sur
+                    votre portefeuille dès que l&apos;administration SOCLINE aura validé la demande.
+                  </p>
+                </div>
+              </>
+            ) : (order as any).refundStatus === 'APPROVED' ? (
+              <>
+                <CheckCircle className="w-5 h-5 text-green-600 flex-shrink-0 mt-0.5" />
+                <div>
+                  <p className="font-medium text-green-800">Remboursement validé</p>
+                  <p className="text-sm text-green-700">
+                    {Math.round((order as any).refundAmount).toLocaleString('fr-FR')} XOF ont été crédités sur
+                    votre portefeuille.
+                  </p>
+                </div>
+              </>
+            ) : (
+              <>
+                <AlertCircle className="w-5 h-5 text-red-600 flex-shrink-0 mt-0.5" />
+                <div>
+                  <p className="font-medium text-red-800">Remboursement non validé</p>
+                  <p className="text-sm text-red-700">
+                    Votre demande de {Math.round((order as any).refundAmount).toLocaleString('fr-FR')} XOF
+                    n&apos;a pas été validée par l&apos;administration. Contactez le support pour toute question.
+                  </p>
+                </div>
+              </>
+            )}
+          </div>
+        )}
+
         {/* Actions */}
         {order.status === 'PENDING' && (
           <div className="bg-yellow-50 border border-yellow-200 rounded-lg p-4 flex items-start gap-3">

@@ -81,7 +81,7 @@ async function main() {
   }
 
   // =====================================================================
-  console.log('\n— BUG-005 : annulation client → remboursement réel —');
+  console.log('\n— BUG-005 : annulation client → remboursement VALIDÉ PAR L\'ADMIN (règle 2026-12) —');
   // Portefeuille client à 5000 XOF.
   const clientUser = await db.user.findUnique({ where: { phone: '90123456' } });
   await db.wallet.upsert({
@@ -107,20 +107,32 @@ async function main() {
 
   const walletAfter = await db.wallet.findUnique({ where: { userId: clientUser.id } });
   const order1Row = await db.order.findUnique({ where: { id: oid1 } });
+  const refundReq = await db.refundRequest.findUnique({ where: { orderId: oid1 } });
   const refundTx = await db.walletTransaction.findFirst({ where: { orderId: oid1, type: 'REFUND' } });
-  check('remboursement crédité', walletAfter!.balance === walletBefore!.balance,
-    `${walletAfter!.balance} XOF (avant ${walletBefore!.balance})`);
-  check('transaction REFUND tracée', !!refundTx, refundTx?.description ?? '');
+  check('demande de remboursement PENDING (pas de crédit auto)',
+    refundReq?.status === 'PENDING' && walletAfter!.balance === (walletBefore!.balance - 2500),
+    `${refundReq?.status}, solde: ${walletAfter!.balance}`);
+  check('aucune transaction REFUND avant validation admin', !refundTx);
   check('traçabilité commande (cancelledBy/refundAmount)',
     order1Row!.cancelledBy === 'CLIENT' && (order1Row!.refundAmount ?? 0) > 0,
     `refund=${order1Row!.refundAmount}`);
 
-  // Anti-double : la commande est CANCELLED (terminal) → ré-annulation refusée
-  // (403) et aucun second remboursement n'est possible.
+  // Validation ADMIN → crédit du portefeuille client (règle 2026-12).
+  const approve1 = await api('PATCH', '/api/admin/refunds', admin, { refundId: refundReq!.id, action: 'approve' });
+  const walletAfterApprove = await db.wallet.findUnique({ where: { userId: clientUser.id } });
+  const refundTxA = await db.walletTransaction.findFirst({ where: { orderId: oid1, type: 'REFUND' } });
+  check('remboursement crédité APRÈS validation admin',
+    approve1.status === 200 && walletAfterApprove!.balance === walletBefore!.balance,
+    `HTTP ${approve1.status}, solde: ${walletAfterApprove!.balance}`);
+  check('transaction REFUND tracée', !!refundTxA, refundTxA?.description ?? '');
+
+  // Anti-double : ré-annulation refusée (403) ; re-validation refusée (409) ;
+  // toujours UNE seule transaction REFUND.
   const cancelAgain = await api('PATCH', `/api/orders/${oid1}`, client, { status: 'CANCELLED' });
+  const approveAgain = await api('PATCH', '/api/admin/refunds', admin, { refundId: refundReq!.id, action: 'approve' });
   const refundsCount = await db.walletTransaction.count({ where: { orderId: oid1, type: 'REFUND' } });
-  check('anti-double remboursement', cancelAgain.status === 403 && refundsCount === 1,
-    `HTTP ${cancelAgain.status}, remboursements: ${refundsCount}`);
+  check('anti-double remboursement', cancelAgain.status === 403 && approveAgain.status === 409 && refundsCount === 1,
+    `HTTP ${cancelAgain.status}/${approveAgain.status}, remboursements: ${refundsCount}`);
 
   // =====================================================================
   console.log('\n— BUG-007/008 : paiement espèces → dette, trace client, blocage —');
@@ -150,7 +162,8 @@ async function main() {
   check('échéance de régularisation posée', !!washerRec.commissionDueAt);
   check('BUG-008 : trace CASH_PAYMENT côté client', !!cashTx,
     cashTx ? `${cashTx.amount} XOF — ${cashTx.description}` : 'absente');
-  check('solde client inchangé par le cash', clientWalletNow!.balance === walletAfter!.balance);
+  check('solde client inchangé par le cash', clientWalletNow!.balance === walletAfterApprove!.balance,
+    `${clientWalletNow!.balance} (réf. post-validation: ${walletAfterApprove!.balance})`);
   check('paiement cash marqué COMPLETED', pay2Row?.status === 'COMPLETED');
 
   // Blocage des nouvelles acceptations.

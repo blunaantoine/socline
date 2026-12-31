@@ -1094,17 +1094,35 @@ export async function PATCH(request: NextRequest) {
 
     // Persistent step notification for the client (and the washer when the
     // client cancels or the washer gets credited) — best-effort, never blocks.
-    // BUG-005 : notifications financières de l'annulation (best-effort).
+    // RÈGLE 2026-12 : le remboursement n'est PAS crédité ici — la demande est
+    // enregistrée (RefundRequest PENDING) et notée au client + aux ADMINS,
+    // qui la valident depuis Plus → Remboursements.
     if (status === 'CANCELLED' && cancellationFinancials) {
       try {
         if (cancellationFinancials.refundAmount > 0) {
           await notify({
             userId: order.clientId,
-            title: 'Remboursement reçu 💰',
-            message: `${Math.round(cancellationFinancials.refundAmount).toLocaleString('fr-FR')} XOF ont été remboursés sur votre portefeuille (commande ${order.orderNumber}).`,
+            title: 'Remboursement demandé 💰',
+            message: `Votre remboursement de ${Math.round(cancellationFinancials.refundAmount).toLocaleString('fr-FR')} XOF (commande ${order.orderNumber}) a été enregistré. Il sera crédité sur votre portefeuille après validation par l'administration SOCLINE.`,
             type: 'payment',
-            data: { orderId: order.id, refund: cancellationFinancials.refundAmount },
+            data: { orderId: order.id, refund: cancellationFinancials.refundAmount, refundStatus: 'PENDING' },
           });
+          // Alerte TOUS les admins : une demande attend leur décision.
+          const admins = await db.user.findMany({
+            where: { role: 'ADMIN', isActive: true },
+            select: { id: true },
+          });
+          await Promise.all(
+            admins.map((a) =>
+              notify({
+                userId: a.id,
+                title: 'Remboursement à valider 🕐',
+                message: `Commande ${order.orderNumber} annulée — remboursement de ${Math.round(cancellationFinancials.refundAmount).toLocaleString('fr-FR')} XOF demandé par ${order.client?.name || 'un client'}.`,
+                type: 'order',
+                data: { orderId: order.id, refund: cancellationFinancials.refundAmount, toValidate: true },
+              }).catch(() => undefined)
+            )
+          );
         }
         if (cancellationFinancials.washerCompensation > 0 && order.washer?.userId) {
           await notify({

@@ -111,6 +111,11 @@ export interface Order {
   deliveryMode?: string;
   pickupFee?: number;
   cancelledBy?: string;
+  // RÈGLE 2026-12 : remboursement après annulation — validation admin.
+  // null = rien à rembourser (espèces/prépayé) ; PENDING/APPROVED/REJECTED.
+  refundAmount?: number;
+  cancellationFee?: number;
+  refundStatus?: string | null;
   serviceId: string;
   service: Service;
   stationId?: string;

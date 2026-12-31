@@ -583,6 +583,51 @@ export function OrderDetails({ order, onClose }: { order: Order; onClose: () => 
           </div>
         </div>
 
+        {/* RÈGLE 2026-12 : statut du remboursement (commande annulée payée
+            par portefeuille) — crédit uniquement après validation admin. */}
+        {order.status === 'CANCELLED' && (order as any).refundAmount > 0 && (
+          <div
+            className={`rounded-lg p-4 border ${
+              (order as any).refundStatus === 'APPROVED'
+                ? 'bg-green-50 border-green-200'
+                : (order as any).refundStatus === 'REJECTED'
+                ? 'bg-red-50 border-red-200'
+                : 'bg-blue-50 border-blue-200'
+            }`}
+          >
+            <p
+              className={`text-sm font-semibold ${
+                (order as any).refundStatus === 'APPROVED'
+                  ? 'text-green-800'
+                  : (order as any).refundStatus === 'REJECTED'
+                  ? 'text-red-800'
+                  : 'text-blue-800'
+              }`}
+            >
+              {(order as any).refundStatus === 'APPROVED'
+                ? 'Remboursement validé'
+                : (order as any).refundStatus === 'REJECTED'
+                ? 'Remboursement non validé'
+                : 'Remboursement en attente de validation'}
+            </p>
+            <p
+              className={`text-xs mt-1 ${
+                (order as any).refundStatus === 'APPROVED'
+                  ? 'text-green-700'
+                  : (order as any).refundStatus === 'REJECTED'
+                  ? 'text-red-700'
+                  : 'text-blue-700'
+              }`}
+            >
+              {(order as any).refundStatus === 'APPROVED'
+                ? `${Math.round((order as any).refundAmount).toLocaleString('fr-FR')} XOF ont été crédités sur votre portefeuille.`
+                : (order as any).refundStatus === 'REJECTED'
+                ? `Votre demande de ${Math.round((order as any).refundAmount).toLocaleString('fr-FR')} XOF n'a pas été validée par l'administration. Contactez le support pour toute question.`
+                : `${Math.round((order as any).refundAmount).toLocaleString('fr-FR')} XOF seront crédités sur votre portefeuille après validation par l'administration SOCLINE.`}
+            </p>
+          </div>
+        )}
+
         {/* Review — BUG-009 : formulaire de notation disponible depuis
             l'historique, même après avoir quitté l'écran de fin de prestation. */}
         {currentReview ? (

@@ -58,6 +58,7 @@ enum PaymentStatus {
   COMPLETED
   FAILED
   REFUNDED
+  CANCELLED
 }
 
 // Payment method enum
@@ -133,6 +134,7 @@ model User {
   stations      Station[] @relation("StationOwner") // Stations owned by this user (if station owner)
   supportTickets SupportTicket[] @relation("SupportTickets") // Demandes de support remontées via l'assistant IA
   managedCompanies Company[] @relation("CompanyManager") // Entreprise(s) gérée(s) (rôle COMPANY)
+  refundRequests RefundRequest[] // Demandes de remboursement (annulations de commande)
 
   @@map("users")
 }
@@ -441,9 +443,15 @@ model Order {
   cancelledBy     String?
   cancelCategory  String?      // Motif normalisé (ex: 'PANNE_TRANSPORT', 'AUTRE')
   // Traçabilité financière de l'annulation (BUG-005) :
-  refundAmount      Float?     // Montant remboursé au portefeuille client
+  refundAmount      Float?     // Montant demandé en remboursement (payé − frais)
   cancellationFee   Float?     // Frais retenus (déplacement/compensation)
   washerCompensation Float?    // Part de la compensation créditée au laveur
+  // RÈGLE MÉTIER 2026-12 : chaque remboursement est VALIDÉ PAR UN ADMIN.
+  // null = aucun remboursement demandé (espèces, prépayé, rien à rembourser)
+  // PENDING = demande enregistrée, en attente de décision admin
+  // APPROVED = validé → crédité sur le portefeuille client
+  // REJECTED = refusé par l'administration
+  refundStatus      String?
 
   // -----------------------------------------------------------------
   // ÉVOLUTION-002 — récupération et convoyage du véhicule vers la station.
@@ -469,6 +477,7 @@ model Order {
   conversation    Conversation?
   subscriptionUsage  SubscriptionUsage?
   ledger          ProviderLedgerEntry[] // BUG-007 — écritures comptables liées
+  refundRequest   RefundRequest? // Demande de remboursement (validation admin)
 
   @@map("orders")
 }
@@ -508,6 +517,42 @@ model Payment {
   updatedAt       DateTime      @updatedAt
 
   @@map("payments")
+}
+
+// ---------------------------------------------------------------------------
+// Demande de remboursement client (annulation de commande).
+//
+// RÈGLES MÉTIER 2026-12 (SOCLINE) :
+//   1. Un remboursement n'existe QUE si l'argent a été réellement PRÉLEVÉ du
+//      portefeuille client (transaction PAYMENT COMPLETED). Un paiement en
+//      ESPÈCES n'est jamais remboursé (le client n'a payé qu'à la fin, et
+//      une commande annulée n'a rien encaissé) ; les commandes prépayées
+//      (abonnement/entreprise) rendent leur séance, pas d'argent.
+//   2. AUCUN remboursement n'est crédité automatiquement : l'annulation
+//      enregistre une demande PENDING ; un ADMIN la valide (APPROVED →
+//      crédit du portefeuille client + transaction REFUND) ou la rejette
+//      (REJECTED → aucun mouvement d'argent).
+// ---------------------------------------------------------------------------
+model RefundRequest {
+  id          String    @id @default(cuid())
+  orderId     String    @unique
+  order       Order     @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  clientId    String
+  client      User      @relation(fields: [clientId], references: [id])
+
+  amount      Float     // Montant demandé (payé − frais retenus éventuels)
+  fee         Float     @default(0) // Frais retenus au client (compensation laveur)
+  status      String    @default("PENDING") // PENDING | APPROVED | REJECTED
+  reason      String?   // Motif d'annulation transmis
+  reviewedBy  String?   // Id de l'admin ayant statué
+  reviewedAt  DateTime?
+  reviewNote  String?   // Note interne de l'administration
+
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@map("refund_requests")
 }
 
 // Review model

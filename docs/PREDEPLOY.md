@@ -111,8 +111,11 @@ sudo bash deploy/deploy.sh --update
 ```bash
 bun run test-ledger.ts        # BUG-006/007 : registre, YTRDR, anti-doublon
 bun run test-campagne2.ts     # BUG-004/005/009/010, ÉVOL-002/003/004/005, gardes Chariow
+bun run test-refunds.ts       # Règle 2026-12 : remboursements (espèces jamais remboursées,
+                              # validation admin obligatoire, anti-double)
 bun run scripts/audit-finances.ts   # rapprochement (lecture seule)
 ```
 
-Critère de succès : `🎉 TOUS LES TESTS PASSENT` sur les deux suites, 0 anomalie
-inattendue à l'audit.
+Critère de succès : `🎉 TOUS LES TESTS PASSENT` sur les trois suites, 0 anomalie
+inattendue à l'audit (le compte démo « Laveur Test » du seed — 20 000 XOF
+fictifs — est signalé « données de démonstration » : c'est attendu).
