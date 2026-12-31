@@ -7,7 +7,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/lib/db';
 import { requireAuth } from '@/lib/auth';
 import { getPaymentConfig } from '@/lib/payment-settings';
-import { createPaydunyaInvoice } from '@/lib/paydunya';
+import { createPaydunyaInvoice, getBaseUrlFromRequest } from '@/lib/paydunya';
 
 const MIN_AMOUNT = 100;
 const MAX_AMOUNT = 500000;
@@ -84,6 +84,7 @@ export async function POST(request: NextRequest) {
 
     try {
       const invoice = await createPaydunyaInvoice({
+        baseUrl: getBaseUrlFromRequest(request),
         amount,
         description: `Rechargement portefeuille ${config.paydunya.storeName} de ${amount.toLocaleString('fr-FR')} XOF`,
         customData: { transactionId: transaction.id },

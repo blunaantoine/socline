@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect, useRef } from 'react';
+import { ContentCarousel } from '@/components/client/ContentCarousel';
 import { useServicesStore, useOrdersStore, useAppStore, useAuthStore } from '@/store';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -30,6 +31,7 @@ import { EmptyState } from '@/components/design/EmptyState';
 import { BTN_PRIMARY_CLASSES, CARD_CLASSES } from '@/lib/design-system';
 
 interface ClientOrderFlowProps {
+  presetWasher?: { id: string; name: string } | null; // BUG-010 : laveur présélectionné depuis l'accueil
   onBack: () => void;
   onOrderComplete?: () => void;
   // Ouvre la vue Abonnements (fusionnée dans l'onglet Réserver) — si fournie,
@@ -95,6 +97,7 @@ export function ClientOrderFlow({
   presetIsHomeService = true,
   presetStationId = null,
   presetAddress = '',
+  presetWasher = null,
 }: ClientOrderFlowProps) {
   const { services, selectedService, selectService, setServices } = useServicesStore();
   const { setCurrentOrder, addOrder } = useOrdersStore();
@@ -106,6 +109,18 @@ export function ClientOrderFlow({
   const [address, setAddress] = useState(presetAddress || userLocation?.address || '');
   // Station ID when ordering from a station service (isHomeService = false). Preset from ClientApp.
   const [stationId, setStationId] = useState<string | null>(presetStationId);
+  // BUG-010 : laveur présélectionné (liste « Laveurs disponibles » de l'accueil)
+  const [preselectedWasher] = useState<{ id: string; name: string } | null>(presetWasher);
+  // ÉVOLUTION-002 : mode de remise du véhicule (lavage en station)
+  const [deliveryMode, setDeliveryMode] = useState<'SELF' | 'PICKUP'>('SELF');
+  const [pickupFeeInfo, setPickupFeeInfo] = useState<number | null>(null);
+  useEffect(() => {
+    if (!stationId) return;
+    fetch('/api/config/pickup-fee')
+      .then((r) => r.json())
+      .then((d) => { if (d?.success && typeof d.pickupFee === 'number') setPickupFeeInfo(d.pickupFee); })
+      .catch(() => {});
+  }, [stationId]);
   const [scheduledTime, setScheduledTime] = useState<'now' | 'later'>('now');
   const [scheduledDate, setScheduledDate] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<'wallet' | 'cash'>('cash');
@@ -408,7 +423,9 @@ export function ClientOrderFlow({
       return;
     }
 
-    const finalPrice = getFinalPrice();
+    // ÉVOLUTION-002 : frais de convoyage inclus dans le montant réglé
+    const finalPrice =
+      getFinalPrice() + (!isHomeService && deliveryMode === 'PICKUP' ? (pickupFeeInfo ?? 0) : 0);
     if (!coveredByCompany && paymentMethod === 'wallet' && walletBalance < finalPrice) {
       toast.error('Solde insuffisant dans votre portefeuille.');
       return;
@@ -425,6 +442,8 @@ export function ClientOrderFlow({
           serviceId: selectedService.id,
           isHomeService,
           stationId: stationId || null,
+          washerId: preselectedWasher?.id || null,
+          deliveryMode: !isHomeService && stationId ? deliveryMode : undefined,
           carId: selectedCarId || null,
           address,
           // Jamais la position de repli (centre de Lomé) : seulement un point réel
@@ -490,6 +509,12 @@ export function ClientOrderFlow({
           serviceId: data.order.serviceId,
           service: data.order.service,
           isHomeService: data.order.isHomeService,
+          stationId: data.order.stationId,
+          station: data.order.station,
+          washerId: data.order.washerId,
+          washer: data.order.washer,
+          deliveryMode: data.order.deliveryMode,
+          pickupFee: data.order.pickupFee,
           address: data.order.address,
           latitude: data.order.latitude,
           longitude: data.order.longitude,
@@ -1133,6 +1158,61 @@ export function ClientOrderFlow({
                 </div>
               </div>
             )}
+
+            {/* ÉVOLUTION-002 : remise du véhicule (lavage en station) — les
+                deux avertissements obligatoires (frais + responsabilité) sont
+                présentés AVANT validation. */}
+            {!isHomeService && stationId && (
+              <div className={`p-4 ${CARD_CLASSES}`}>
+                <h3 className="text-section text-ink mb-3">Remise du véhicule</h3>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setDeliveryMode('SELF')}
+                    className={`p-3 rounded-card border text-left transition-colors ${
+                      deliveryMode === 'SELF'
+                        ? 'border-brand bg-brand-wash'
+                        : 'border-line bg-surface'
+                    }`}
+                  >
+                    <p className="text-body font-semibold text-ink">🚗 J&apos;y vais moi-même</p>
+                    <p className="text-detail text-soft">Vous conduisez votre véhicule à la station.</p>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDeliveryMode('PICKUP')}
+                    className={`p-3 rounded-card border text-left transition-colors ${
+                      deliveryMode === 'PICKUP'
+                        ? 'border-brand bg-brand-wash'
+                        : 'border-line bg-surface'
+                    }`}
+                  >
+                    <p className="text-body font-semibold text-ink">🧑‍✈️ Récupération + convoyage</p>
+                    <p className="text-detail text-soft">Un chauffeur vient chercher votre véhicule.</p>
+                  </button>
+                </div>
+                {deliveryMode === 'PICKUP' && (
+                  <div className="mt-3 space-y-2 text-detail text-[#6B6B6B] bg-[#FFF8F0] border border-[#FF9800]/40 rounded-card p-3">
+                    <p>
+                      💰 <b>Frais supplémentaires :</b>{' '}
+                      {pickupFeeInfo && pickupFeeInfo > 0
+                        ? `${pickupFeeInfo.toLocaleString('fr-FR')} XOF — ajoutés au total de la commande.`
+                        : 'offerts pour cette station (0 XOF).'}
+                    </p>
+                    <p>
+                      🛡️ <b>Responsabilité du véhicule :</b> la prise en charge est sécurisée — chauffeur
+                      identifié, photos de l&apos;état du véhicule avant départ, état des lieux contradictoire,
+                      confirmation de remise des clés et suivi du déplacement horodaté dans l&apos;application.
+                      En cas de dommage constaté, contactez le support avec l&apos;historique de la prestation.
+                    </p>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* ÉVOLUTION-004 : carrousel de prestations à l'étape de paiement —
+                administrable, n'entrave jamais la finalisation du paiement. */}
+            <ContentCarousel slot="PAYMENT_STEP" />
 
             {/* Récapitulatif */}
             <div className={`p-4 ${CARD_CLASSES}`}>

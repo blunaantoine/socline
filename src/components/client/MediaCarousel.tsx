@@ -23,6 +23,7 @@ type MediaItem = {
   src: string;
   alt?: string;
   caption?: string;
+  link?: string; // ÉVOLUTION-003 : lien de redirection (slides administrées)
 };
 
 const MEDIA_ITEMS: MediaItem[] = [
@@ -74,7 +75,32 @@ export function MediaCarousel({
   const lastInteractionRef = useRef(0);
   const videoPlayingRef = useRef(false);
   const [index, setIndex] = useState(0);
-  const count = MEDIA_ITEMS.length;
+  // ÉVOLUTION-003 : slides administrées depuis le panneau d'admin
+  // (slot HOMEPAGE_CAROUSEL_2). Repli automatique sur les médias statiques
+  // historiques tant qu'aucune slide n'est publiée.
+  const [adminSlides, setAdminSlides] = useState<MediaItem[]>([]);
+  useEffect(() => {
+    let cancelled = false;
+    fetch('/api/content-slides?slot=HOMEPAGE_CAROUSEL_2')
+      .then((r) => r.json())
+      .then((d) => {
+        if (cancelled || !d?.success || !Array.isArray(d.slides)) return;
+        const mapped: MediaItem[] = d.slides
+          .filter((s: any) => s.image)
+          .map((s: any) => ({
+            type: 'image',
+            src: s.image,
+            alt: s.title || '',
+            caption: s.title || s.description || '',
+            link: s.targetUrl || undefined,
+          }));
+        setAdminSlides(mapped);
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, []);
+  const items: MediaItem[] = adminSlides.length > 0 ? adminSlides : MEDIA_ITEMS;
+  const count = items.length;
 
   const goTo = useCallback(
     (i: number) => {
@@ -108,7 +134,7 @@ export function MediaCarousel({
     const timer = setInterval(() => {
       if (Date.now() - lastInteractionRef.current < INTERACTION_PAUSE) return;
       if (videoPlayingRef.current) return;
-      if (MEDIA_ITEMS[indexRef.current]?.type === 'video') return;
+      if (items[indexRef.current]?.type === 'video') return;
       goTo(indexRef.current + 1);
     }, AUTOPLAY_DELAY);
     return () => clearInterval(timer);
@@ -125,7 +151,7 @@ export function MediaCarousel({
         onTouchStart={markInteraction}
         className="flex overflow-x-auto snap-x snap-mandatory rounded-2xl shadow-sm select-none [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
-        {MEDIA_ITEMS.map((item, i) => (
+        {items.map((item, i) => (
           <div
             key={item.src}
             className="relative w-full flex-shrink-0 snap-center aspect-[16/9] max-h-[420px] bg-[#EEEEEE]"
@@ -169,6 +195,16 @@ export function MediaCarousel({
                   Réserver maintenant →
                 </button>
               )}
+              {item.link && (
+                <a
+                  href={item.link}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="pointer-events-auto mt-2 inline-flex items-center bg-white/90 hover:bg-white text-[#C2410C] text-xs font-bold px-4 py-2 rounded-full shadow-md"
+                >
+                  En savoir plus →
+                </a>
+              )}
             </div>
           </div>
         ))}
@@ -205,7 +241,7 @@ export function MediaCarousel({
       {/* Points de navigation */}
       {count > 1 && (
         <div className="flex justify-center mt-1" role="tablist" aria-label="Navigation du carrousel">
-          {MEDIA_ITEMS.map((item, i) => (
+          {items.map((item, i) => (
             <button
               key={`dot-${item.src}`}
               type="button"

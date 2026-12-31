@@ -20,7 +20,7 @@ function useHydrated() {
 }
 
 export default function SoclineApp() {
-  const { isAuthenticated, user, updateUser } = useAuthStore();
+  const { isAuthenticated, user, updateUser, logout } = useAuthStore();
   const { currentView, setView } = useAppStore();
 
   // Check if hydrated from localStorage (client-side only)
@@ -48,7 +48,16 @@ export default function SoclineApp() {
     fetch('/api/auth/me')
       .then((r) => r.json())
       .then((data) => {
-        if (!cancelled && data?.valid && data.user?.role && data.user.role !== userRole) {
+        if (cancelled) return;
+        // BUG-004 : le jeton persisté peut être expiré (JWT 7 j) alors que
+        // l'UI croit encore être connectée — TOUTES les opérations
+        // authentifiées (dépôts, modifications admin) échouaient alors en
+        // « Non authentifié » sans explication. Déconnexion propre immédiate.
+        if (data?.valid === false) {
+          logout();
+          return;
+        }
+        if (data?.valid && data.user?.role && data.user.role !== userRole) {
           updateUser({ role: data.user.role });
         }
       })
@@ -57,7 +66,7 @@ export default function SoclineApp() {
       cancelled = true;
     };
     // userRole volontairement exclu : une seule vérification par session/compte.
-  }, [isAuthenticated, userId, updateUser]);
+  }, [isAuthenticated, userId, updateUser, logout]);
 
   // Show loading screen during hydration
   if (!mounted) {

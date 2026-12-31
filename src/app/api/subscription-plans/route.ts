@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { requireAdmin } from '@/lib/auth';
 import { db } from '@/lib/db';
 
 // GET - Fetch all subscription plans
@@ -38,6 +39,11 @@ export async function GET(request: NextRequest) {
 
 // POST - Create a new subscription plan
 export async function POST(request: NextRequest) {
+  // Sécurité (BUG-004) : les forfaits sont administrables par l'ADMIN uniquement
+  // — ces mutations étaient accessibles SANS authentification.
+  const auth = await requireAdmin(request);
+  if (!auth.authorized) return auth.response!;
+
   try {
     const body = await request.json();
     
@@ -138,6 +144,11 @@ export async function POST(request: NextRequest) {
 
 // PUT - Update a subscription plan
 export async function PUT(request: NextRequest) {
+  // Sécurité (BUG-004) : les forfaits sont administrables par l'ADMIN uniquement
+  // — ces mutations étaient accessibles SANS authentification.
+  const auth = await requireAdmin(request);
+  if (!auth.authorized) return auth.response!;
+
   try {
     const body = await request.json();
     const { id, ...updateData } = body;
@@ -237,6 +248,11 @@ export async function PUT(request: NextRequest) {
 
 // DELETE - Delete a subscription plan
 export async function DELETE(request: NextRequest) {
+  // Sécurité (BUG-004) : les forfaits sont administrables par l'ADMIN uniquement
+  // — ces mutations étaient accessibles SANS authentification.
+  const auth = await requireAdmin(request);
+  if (!auth.authorized) return auth.response!;
+
   try {
     const { searchParams } = new URL(request.url);
     const id = searchParams.get('id');

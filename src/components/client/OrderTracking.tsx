@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import { ContentCarousel } from '@/components/client/ContentCarousel';
 import { useOrdersStore, useAuthStore } from '@/store';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -86,6 +87,7 @@ export function OrderTracking({ order, onBack }: OrderTrackingProps) {
   const { updateOrder, setCurrentOrder } = useOrdersStore();
   const [washerLocation, setWasherLocation] = useState<{ lat: number; lng: number; at: string } | null>(null);
   const [isCancelling, setIsCancelling] = useState(false);
+  const [confirmCancel, setConfirmCancel] = useState(false);
   const socketRef = useRef<Socket | null>(null);
   // Discussion de la commande : même conversation partagée que le laveur
   // (créée à la volée par GET /api/conversations?orderId pour les participants).
@@ -237,10 +239,27 @@ export function OrderTracking({ order, onBack }: OrderTrackingProps) {
       ? [order.latitude, order.longitude]
       : null;
 
+  // BUG-005 : commande EN STATION — marqueur STATION (la carte le supporte
+  // déjà) + centrage sur la station : le client se rend À la station, il
+  // n'attend personne chez lui.
+  const stationCoords: [number, number] | null =
+    order.station?.latitude != null && order.station?.longitude != null
+      ? [order.station.latitude, order.station.longitude]
+      : null;
+  const isStationOrder = Boolean(order.stationId) || order.isHomeService === false;
+
   const mapMarkers = useMemo(() => {
-    const list: { id: string; type: 'CLIENT' | 'WASHER'; position: [number, number]; label?: string }[] = [];
+    const list: { id: string; type: 'CLIENT' | 'WASHER' | 'STATION'; position: [number, number]; label?: string }[] = [];
     if (orderCoords) {
-      list.push({ id: 'client', type: 'CLIENT', position: orderCoords, label: 'Adresse du lavage' });
+      list.push({ id: 'client', type: 'CLIENT', position: orderCoords, label: isStationOrder ? 'Point de rendez-vous' : 'Adresse du lavage' });
+    }
+    if (stationCoords) {
+      list.push({
+        id: 'station',
+        type: 'STATION',
+        position: stationCoords,
+        label: order.station?.name || 'Station partenaire',
+      });
     }
     if (washerLocation) {
       list.push({
@@ -251,10 +270,11 @@ export function OrderTracking({ order, onBack }: OrderTrackingProps) {
       });
     }
     return list;
-  }, [orderCoords, washerLocation]);
+  }, [orderCoords, stationCoords, washerLocation, isStationOrder, order.station?.name]);
 
   const mapCenter: [number, number] =
-    orderCoords ?? (washerLocation ? [washerLocation.lat, washerLocation.lng] : DEFAULT_MAP_CENTER);
+    stationCoords ??
+    (orderCoords ?? (washerLocation ? [washerLocation.lat, washerLocation.lng] : DEFAULT_MAP_CENTER));
 
   // ETA: only with a real washer position AND order coordinates.
   const washerDistanceKm =
@@ -292,6 +312,7 @@ export function OrderTracking({ order, onBack }: OrderTrackingProps) {
       toast.error('Erreur réseau lors de l\u2019annulation');
     } finally {
       setIsCancelling(false);
+      setConfirmCancel(false);
     }
   };
 
@@ -300,6 +321,47 @@ export function OrderTracking({ order, onBack }: OrderTrackingProps) {
   }
 
   const washer = order.washer;
+
+  // ---------------------------------------------------------------------
+  // BUG-005 / BUG-010 : messages distincts selon le parcours —
+  //   commande en station   → informations de la station (jamais « Recherche
+  //                           d'un laveur » alors que le client va à la station)
+  //   laveur présélectionné → « Demande envoyée au laveur » (+ son nom)
+  //   prestation planifiée  → « Prestation programmée »
+  //   sinon                 → « Recherche d'un laveur »
+  // ---------------------------------------------------------------------
+  const pendingTitle = isStationOrder
+    ? 'Votre rendez-vous en station'
+    : order.washerId
+      ? 'Demande envoyée au laveur'
+      : order.scheduledAt
+        ? 'Prestation programmée'
+        : "Recherche d'un laveur";
+  const pendingBody = isStationOrder
+    ? order.deliveryMode === 'PICKUP'
+      ? 'Un chauffeur identifié va récupérer votre véhicule pour le conduire à la station.'
+      : `Présentez-vous à la station ${order.station?.name ?? 'sélectionnée'} — l'itinéraire est ci-dessous.`
+    : order.washerId
+      ? `${'Le laveur sélectionné'} a reçu votre demande — il doit l'accepter pour confirmer la prestation.`
+      : order.scheduledAt
+        ? `Prestation prévue ${formatScheduledLong(order.scheduledAt) || ''} — en attente d'un laveur.`
+        : 'Nous recherchons un laveur disponible près de vous...';
+  // ÉVOLUTION-005 : emplacement publicitaire adapté à l'étape du suivi.
+  const trackingAdSlot =
+    order.status === 'PENDING' || order.status === 'ACCEPTED'
+      ? 'TRACKING_ACCEPTED'
+      : order.status === 'EN_ROUTE' || order.status === 'ARRIVED'
+        ? 'TRACKING_EN_ROUTE'
+        : order.status === 'IN_PROGRESS'
+          ? 'TRACKING_WASHING'
+          : null;
+
+  // Itinéraire vers la station (Google Maps — directions).
+  const stationDirectionsUrl = stationCoords
+    ? `https://www.google.com/maps/dir/?api=1&destination=${stationCoords[0]},${stationCoords[1]}`
+    : order.station?.address
+      ? `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(order.station.address)}`
+      : null;
 
   return (
     <div className="flex-1 flex flex-col bg-[#FAFAFA] relative">
@@ -608,22 +670,65 @@ export function OrderTracking({ order, onBack }: OrderTrackingProps) {
           </Card>
         )}
 
+        {/* BUG-005 : fiche station + itinéraire — visible à chaque étape */}
+        {isStationOrder && order.station && (
+          <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
+            <div className="flex items-center gap-2 text-blue-800">
+              <MapPin className="w-5 h-5" />
+              <span className="font-medium">{order.station.name}</span>
+            </div>
+            <p className="text-sm text-blue-700 mt-1">{order.station.address}</p>
+            {order.station.phone && (
+              <p className="text-sm text-blue-700">☎ {order.station.phone}</p>
+            )}
+            {order.deliveryMode === 'PICKUP' ? (
+              <p className="text-sm text-blue-700 mt-1">
+                🧑‍✈️ Récupération à votre adresse
+                {order.pickupFee ? ` — convoyage ${order.pickupFee.toLocaleString('fr-FR')} XOF` : ' — convoyage offert'}
+              </p>
+            ) : stationDirectionsUrl ? (
+              <a
+                href={stationDirectionsUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 mt-2 bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold px-4 py-2 rounded-lg"
+              >
+                <MapPin className="w-4 h-4" />
+                Itinéraire vers la station →
+              </a>
+            ) : null}
+          </div>
+        )}
+
+        {/* BUG-010 : laveur ayant refusé la demande — le client est informé
+            et peut choisir une autre solution (rapport §BUG-010). */}
+        {order.status === 'CANCELLED' && (order as any).cancelledBy === 'WASHER' && (
+          <div className="bg-orange-50 border border-orange-200 rounded-lg p-4 flex items-start gap-3">
+            <AlertCircle className="w-5 h-5 text-orange-600 flex-shrink-0 mt-0.5" />
+            <div>
+              <p className="font-medium text-orange-800">Demande refusée par le laveur</p>
+              <p className="text-sm text-orange-700">
+                {washer?.user?.name || 'Le laveur'} n&apos;est pas disponible. Vous pouvez choisir un autre
+                laveur ou lancer une recherche générale depuis l&apos;accueil.
+              </p>
+            </div>
+          </div>
+        )}
+
         {/* Actions */}
         {order.status === 'PENDING' && (
           <div className="bg-yellow-50 border border-yellow-200 rounded-lg p-4 flex items-start gap-3">
             <AlertCircle className="w-5 h-5 text-yellow-600 flex-shrink-0 mt-0.5" />
             <div>
-              <p className="font-medium text-yellow-800">
-                {order.scheduledAt ? 'Rendez-vous planifié' : "Recherche d'un laveur"}
-              </p>
-              <p className="text-sm text-yellow-700">
-                {order.scheduledAt
-                  ? `Rendez-vous demandé ${formatScheduledLong(order.scheduledAt) || ''} — en attente de confirmation d'un laveur.`
-                  : 'Nous recherchons un laveur disponible près de vous...'}
-              </p>
+              <p className="font-medium text-yellow-800">{pendingTitle}</p>
+              <p className="text-sm text-yellow-700">{pendingBody}</p>
             </div>
           </div>
         )}
+
+        {/* ÉVOLUTION-005 : espace publicitaire discret (défilement horizontal,
+            ne masque ni la carte ni les actions). */}
+        {trackingAdSlot && <ContentCarousel slot={trackingAdSlot} compact />}
 
         {/* Rendez-vous planifié confirmé par le laveur (option C) */}
         {order.status === 'ACCEPTED' && order.scheduledAt && (
@@ -663,18 +768,46 @@ export function OrderTracking({ order, onBack }: OrderTrackingProps) {
         )}
       </div>
 
-      {/* Cancel Button — works against PATCH /api/orders (client cancel) */}
-      {['PENDING', 'ACCEPTED'].includes(order.status) && (
+      {/* BUG-009 : annulation alignée sur l'API (PENDING → IN_PROGRESS) avec
+          CONFIRMATION avant l'action — le bouton redevenait invisible dès
+          EN_ROUTE alors que l'API l'autorise (frais selon avancement). */}
+      {['PENDING', 'ACCEPTED', 'EN_ROUTE', 'ARRIVED', 'IN_PROGRESS'].includes(order.status) && (
         <div className="px-4 pb-[calc(1rem+max(env(safe-area-inset-bottom),var(--safe-area-inset-bottom,0px)))]">
-          <Button
-            variant="outline"
-            className="w-full h-12 border-red-200 text-red-600 hover:bg-red-50"
-            onClick={handleCancel}
-            disabled={isCancelling}
-          >
-            {isCancelling && <Loader2 className="w-4 h-4 mr-2 animate-spin" />}
-            {isCancelling ? 'Annulation...' : 'Annuler la commande'}
-          </Button>
+          {!confirmCancel ? (
+            <Button
+              variant="outline"
+              className="w-full h-12 border-red-200 text-red-600 hover:bg-red-50"
+              onClick={() => setConfirmCancel(true)}
+              disabled={isCancelling}
+            >
+              {isCancelling && <Loader2 className="w-4 h-4 mr-2 animate-spin" />}
+              {isCancelling ? 'Annulation...' : 'Annuler la commande'}
+            </Button>
+          ) : (
+            <div className="bg-red-50 border border-red-200 rounded-lg p-3 space-y-2">
+              <p className="text-sm text-red-700">
+                Confirmer l&apos;annulation ? Selon l&apos;avancement de la prestation, des frais de
+                déplacement peuvent s&apos;appliquer ; le montant remboursé revient sur votre portefeuille.
+              </p>
+              <div className="flex gap-2">
+                <Button
+                  variant="outline"
+                  className="flex-1 h-10"
+                  onClick={() => setConfirmCancel(false)}
+                  disabled={isCancelling}
+                >
+                  Non, garder ma commande
+                </Button>
+                <Button
+                  className="flex-1 h-10 bg-red-600 hover:bg-red-700 text-white"
+                  onClick={handleCancel}
+                  disabled={isCancelling}
+                >
+                  {isCancelling ? 'Annulation...' : 'Oui, annuler'}
+                </Button>
+              </div>
+            </div>
+          )}
         </div>
       )}
 

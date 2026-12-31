@@ -117,6 +117,8 @@ export function ClientApp() {
   // Order presets passed to ClientOrderFlow when navigating from a service/station click
   const [presetIsHomeService, setPresetIsHomeService] = useState(true);
   const [presetStationId, setPresetStationId] = useState<string | null>(null);
+  // BUG-010 : laveur présélectionné pour la réservation (depuis « Laveurs disponibles »)
+  const [presetWasher, setPresetWasher] = useState<{ id: string; name: string } | null>(null);
   const [presetAddress, setPresetAddress] = useState('');
   // Loading state for the Home "Laveurs disponibles" section
   const [isLoadingWashers, setIsLoadingWashers] = useState(true);
@@ -464,12 +466,15 @@ export function ClientApp() {
               nearbyWashers={nearbyWashers}
               washersLoading={isLoadingWashers}
               userLocation={userLocation}
-              onStartOrder={() => {
-                // No preset - user picks service in booking flow
+              onStartOrder={(washerForOrder) => {
+                // No preset - user picks service in booking flow.
+                // BUG-010 : si la réservation vient d'une fiche laveur, la
+                // commande naît attribuée à CE laveur.
                 selectService(null);
                 setPresetIsHomeService(true);
                 setPresetStationId(null);
                 setPresetAddress('');
+                setPresetWasher(washerForOrder ?? null);
                 setBookingView('wash');
                 setActiveTab('booking');
               }}
@@ -478,6 +483,7 @@ export function ClientApp() {
                 selectService(service);
                 setPresetIsHomeService(isHomeService);
                 setPresetStationId(stationId ?? null);
+                setPresetWasher(null);
                 setPresetAddress(address || '');
                 setBookingView('wash');
                 setActiveTab('booking');
@@ -531,6 +537,7 @@ export function ClientApp() {
               onShowSubscriptions={() => setBookingView('subscriptions')}
               presetIsHomeService={presetIsHomeService}
               presetStationId={presetStationId}
+              presetWasher={presetWasher}
               presetAddress={presetAddress}
             />
           )}
@@ -784,7 +791,7 @@ function HomeContent({
 }: {
   services: any[]; nearbyWashers: any[]; washersLoading?: boolean;
   userLocation: any;
-  onStartOrder: () => void; 
+  onStartOrder: (washer?: { id: string; name: string }) => void; 
   onStartOrderForService: (service: any, isHomeService: boolean, stationId?: string | null, address?: string) => void;
   promotions: any[]; currentPromoIndex: number; setCurrentPromoIndex: (i: number) => void;
   appStations: any[];
@@ -911,7 +918,7 @@ function HomeContent({
                 subtitle="Un laveur vient à vous"
                 image="/voitures/services/laveur-hydro.png"
                 tint="bg-brand-soft"
-                onClick={onStartOrder}
+                onClick={() => onStartOrder()}
               />
               <ActionTileLarge
                 title="Lavage en station"
@@ -994,7 +1001,7 @@ function HomeContent({
                       </button>
                     )}
                     <button
-                      onClick={onStartOrder}
+                      onClick={() => onStartOrder()}
                       className="bg-white text-ink px-3 py-1.5 rounded-btn text-detail font-bold active:scale-95 transition-transform"
                     >
                       Réserver
@@ -1026,7 +1033,7 @@ function HomeContent({
                       </button>
                     )}
                     <button
-                      onClick={onStartOrder}
+                      onClick={() => onStartOrder()}
                       className="bg-white text-ink rounded-btn px-3 py-1.5 text-detail font-bold active:scale-95 transition-transform"
                     >
                       Réserver
@@ -1095,7 +1102,7 @@ function HomeContent({
                 rating={washer.rating ?? 0}
                 jobs={washer.completedJobs ?? 0}
                 avatar={washer.user?.avatar ?? null}
-                onAction={onStartOrder}
+                onAction={() => onStartOrder({ id: washer.id, name: washer.user?.name || 'Laveur' })}
               />
             ))}
           </div>
@@ -1108,7 +1115,7 @@ function HomeContent({
                   rating={washer.rating ?? 0}
                   jobs={washer.completedJobs ?? 0}
                   avatar={washer.user?.avatar ?? null}
-                  onAction={onStartOrder}
+                  onAction={() => onStartOrder({ id: washer.id, name: washer.user?.name || 'Laveur' })}
                 />
               </div>
             ))}

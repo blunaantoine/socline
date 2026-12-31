@@ -107,6 +107,10 @@ export interface Order {
   client: User;
   washerId?: string;
   washer?: Washer;
+  // ÉVOLUTION-002 / BUG-009 : remise du véhicule en station + auteur d'annulation
+  deliveryMode?: string;
+  pickupFee?: number;
+  cancelledBy?: string;
   serviceId: string;
   service: Service;
   stationId?: string;

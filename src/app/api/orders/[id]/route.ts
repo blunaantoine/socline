@@ -158,8 +158,13 @@ export async function PATCH(
       const isOwnOrder = existingOrder.washerId === washer.id;
       const isSelfAssign =
         status === 'ACCEPTED' && existingOrder.status === 'PENDING' && !existingOrder.washerId;
+      // BUG-010 : une demande DIRECTE (laveur présélectionné) naît PENDING et
+      // déjà attribuée — le laveur doit pouvoir la REFUSER (« Demande
+      // refusée » côté client) avant de l'avoir acceptée. PENDING est donc
+      // annulable par le laveur attribué (jamais pour les commandes du bassin
+      // commun, dont washerId est null → isOwnOrder faux).
       const isOwnCancel =
-        status === 'CANCELLED' && isOwnOrder && ['ACCEPTED', 'EN_ROUTE'].includes(existingOrder.status);
+        status === 'CANCELLED' && isOwnOrder && ['PENDING', 'ACCEPTED', 'EN_ROUTE'].includes(existingOrder.status);
 
       // Availability is enforced SERVER-SIDE (parity with PATCH /api/orders):
       // an offline washer cannot grab jobs from the pool.

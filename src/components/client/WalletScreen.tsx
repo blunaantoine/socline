@@ -128,7 +128,8 @@ type DepositStep = 'amount' | 'operator' | 'phone' | 'ussd' | 'confirm' | 'paydu
 
 // Système de paiement actif (choisi par l'admin) — détermine le flux de dépôt
 interface PaymentConfigData {
-  provider: 'MIXX_USSD' | 'PAYDUNYA';
+  provider: 'MIXX_USSD' | 'PAYDUNYA' | 'CHARIOW';
+  chariowConfigured?: boolean;
   paydunyaConfigured: boolean;
   paydunyaStoreName?: string;
 }
@@ -350,7 +351,8 @@ export function WalletScreen({ onBack }: { onBack?: () => void }) {
   // Système actif : le flux PayDunya ne s'affiche que si l'admin l'a choisi
   // ET l'a configuré — sinon on garde le flux USSD classique.
   const usePaydunyaFlow =
-    paymentConfig?.provider === 'PAYDUNYA' && paymentConfig.paydunyaConfigured;
+    (paymentConfig?.provider === 'PAYDUNYA' && paymentConfig.paydunyaConfigured) ||
+    (paymentConfig?.provider === 'CHARIOW' && paymentConfig.chariowConfigured);
 
   // Poller global des dépôts PayDunya en attente : quand l'utilisateur revient
   // de la page de paiement PayDunya, dès que PayDunya confirme, le solde
@@ -396,6 +398,41 @@ export function WalletScreen({ onBack }: { onBack?: () => void }) {
 
   // Get selected operator
   const selectedOperator = operators.find(o => o.id === deposit.operatorId);
+
+  // ÉVOLUTION-001 : retour du paiement Chariow — on sonde le statut du dépôt
+  // (le webhook signé reste la voie d'autorité ; ce sondage rafraîchit l'UI).
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if (!window.location.search.includes('chariow=return')) return;
+    const txId = sessionStorage.getItem('socline-chariow-tx');
+    if (!txId || !user?.id) return;
+    sessionStorage.removeItem('socline-chariow-tx');
+    let cancelled = false;
+    const poll = async (attempt: number) => {
+      if (cancelled) return;
+      try {
+        const res = await fetch(`/api/payment/chariow/status?transactionId=${txId}`);
+        const data = await res.json().catch(() => null);
+        if (data?.success && data.status === 'COMPLETED') {
+          toast.success('Rechargement confirmé ✅');
+          window.location.reload();
+          return;
+        }
+        if (data?.success && data.status && data.status !== 'PENDING' && attempt >= 1) {
+          toast.info('Paiement en cours de vérification — le solde sera crédité dès confirmation.');
+          return;
+        }
+      } catch {
+        /* nouvelle tentative */
+      }
+      if (attempt < 5) setTimeout(() => poll(attempt + 1), 2500);
+    };
+    poll(0);
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.id]);
+
 
   // Étapes du flux selon le système de paiement actif :
   //  - MIXX_USSD : montant → opérateur → téléphone → USSD → confirmation
@@ -479,7 +516,9 @@ export function WalletScreen({ onBack }: { onBack?: () => void }) {
 
     setIsProcessing(true);
     try {
-      const res = await fetch('/api/payment/paydunya/create', {
+      // ÉVOLUTION-001 : Chariow remplace PayDunya quand il est le système actif.
+      const isChariow = paymentConfig?.provider === 'CHARIOW';
+      const res = await fetch(isChariow ? '/api/payment/chariow/create' : '/api/payment/paydunya/create', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ amount: deposit.amount }),
@@ -489,6 +528,9 @@ export function WalletScreen({ onBack }: { onBack?: () => void }) {
       if (!data) return;
 
       if (data.success && data.checkoutUrl) {
+        if (isChariow && data.transactionId) {
+          try { sessionStorage.setItem('socline-chariow-tx', data.transactionId); } catch {}
+        }
         toast.info('Redirection vers la page de paiement PayDunya…');
         // Redirection vers le checkout PayDunya — à son retour, le poller
         // détecte automatiquement la confirmation et crédite le solde.

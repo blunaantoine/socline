@@ -23,6 +23,7 @@ export async function GET(request: NextRequest) {
       success: true,
       provider: config.provider,
       paydunyaConfigured: config.paydunyaConfigured,
+      chariowConfigured: config.chariowConfigured,
       paydunya: {
         mode: config.paydunya.mode,
         storeName: config.paydunya.storeName,
@@ -53,9 +54,9 @@ export async function POST(request: NextRequest) {
 
   try {
     const body = await request.json();
-    const { provider, paydunya } = body;
+    const { provider, paydunya, chariow } = body;
 
-    if (provider && provider !== 'MIXX_USSD' && provider !== 'PAYDUNYA') {
+    if (provider && !['MIXX_USSD', 'PAYDUNYA', 'CHARIOW'].includes(provider)) {
       return NextResponse.json(
         { success: false, error: 'Système de paiement invalide' },
         { status: 400 }
@@ -83,6 +84,7 @@ export async function POST(request: NextRequest) {
     await setPaymentConfig({
       provider: provider as PaymentProvider | undefined,
       paydunya: Object.keys(paydunyaInput).length > 0 ? paydunyaInput : undefined,
+      chariow: chariow || undefined,
     });
 
     // Relecture pour renvoyer l'état réel après sauvegarde
@@ -93,6 +95,7 @@ export async function POST(request: NextRequest) {
       message: 'Configuration de paiement enregistrée',
       provider: config.provider,
       paydunyaConfigured: config.paydunyaConfigured,
+      chariowConfigured: config.chariowConfigured,
     });
   } catch (error) {
     console.error('Save admin payment config error:', error);

@@ -61,6 +61,8 @@ export async function GET(request: NextRequest) {
       review: true,
       // Offre Entreprises : nom de l'entreprise qui prend le lavage en charge.
       company: { select: { id: true, name: true } },
+      // BUG-005 : la station voyage avec la commande (suivi client + restauration)
+      station: true,
       subscriptionUsage: {
         include: {
           subscription: {
@@ -183,7 +185,8 @@ export async function POST(request: NextRequest) {
     const {
       serviceId, isHomeService, address,
       latitude, longitude, scheduledAt,
-      promoCode, useSubscription, stationId, carId
+      promoCode, useSubscription, stationId, carId,
+      washerId, deliveryMode, pickupFee,
     } = body;
     // NOTE: body clientId / totalPrice / discount are deliberately ignored.
 
@@ -247,6 +250,69 @@ export async function POST(request: NextRequest) {
           { error: 'Ce service n\'est pas proposé par cette station.' },
           { status: 400 }
         );
+      }
+    }
+
+    // -----------------------------------------------------------------
+    // BUG-010 : réservation auprès d'un LAVEUR PRÉCIS (sélectionné par le
+    // client dans « Laveurs disponibles »). La commande naît attribuée :
+    // seul ce laveur est notifié (« Demande envoyée au laveur »), jamais de
+    // diffusion au bassin complet.
+    // -----------------------------------------------------------------
+    let requestedWasherId: string | null = null;
+    if (washerId) {
+      if (isHomeService === false) {
+        return NextResponse.json(
+          { error: "La sélection d'un laveur ne s'applique qu'au lavage à domicile." },
+          { status: 400 }
+        );
+      }
+      const requestedWasher = await db.washer.findUnique({
+        where: { id: washerId },
+        include: { user: { select: { isActive: true } } },
+      });
+      if (!requestedWasher || !requestedWasher.isVerified || requestedWasher.user?.isActive === false) {
+        return NextResponse.json(
+          { error: "Ce laveur n'est pas disponible actuellement. Choisissez-en un autre." },
+          { status: 400 }
+        );
+      }
+      if (!requestedWasher.isAvailable) {
+        return NextResponse.json(
+          { error: 'Ce laveur est hors ligne actuellement. Lancez une recherche générale ou choisissez-en un autre.' },
+          { status: 400 }
+        );
+      }
+      if (requestedWasher.cashDebt > 0) {
+        return NextResponse.json(
+          { error: 'Ce laveur doit régulariser sa commission avant de recevoir de nouvelles demandes.' },
+          { status: 400 }
+        );
+      }
+      requestedWasherId = requestedWasher.id;
+    }
+
+    // -----------------------------------------------------------------
+    // ÉVOLUTION-002 : mode de remise du véhicule pour un lavage EN STATION.
+    //   SELF   → le client conduit lui-même son véhicule à la station ;
+    //   PICKUP → un chauffeur identifié récupère le véhicule chez le client
+    //            et le convoye jusqu'à la station (frais éventuels).
+    // Le montant des frais est décidé par le SERVEUR (settings `pickup_fee`,
+    // défaut 0 = offert) — le client ne fixe JAMAIS le prix.
+    // -----------------------------------------------------------------
+    let pickupFeeAmount = 0;
+    if (isHomeService === false && station) {
+      if (deliveryMode && !['SELF', 'PICKUP'].includes(deliveryMode)) {
+        return NextResponse.json(
+          { error: 'Mode de remise du véhicule invalide.' },
+          { status: 400 }
+        );
+      }
+      if (deliveryMode === 'PICKUP') {
+        const feeSetting = await db.setting.findUnique({ where: { key: 'pickup_fee' } });
+        const parsedFee = Number(feeSetting?.value);
+        pickupFeeAmount =
+          Number.isFinite(parsedFee) && parsedFee > 0 ? Math.min(50000, Math.round(parsedFee)) : 0;
       }
     }
 
@@ -384,13 +450,18 @@ export async function POST(request: NextRequest) {
         basePrice,
         discount: isPrepaidOrder ? service.price : discount, // Full discount for subscription / company
         promoCode: isPrepaidOrder ? null : normalizedPromoCode,
-        totalPrice,
+        // ÉVOLUTION-002 : frais de convoyage ajoutés au total (serveur seul maître du montant)
+        totalPrice: totalPrice + pickupFeeAmount,
         commission: useSubscription
           ? 0
           // Default commission at level 1 (Contrat de Partenariat, Article 5 :
           // part du Partenaire 70 %). Recalculated at ACCEPTED based on the
           // washer's actual level (see PATCH below).
           : commissionForLevel(DEFAULT_PARTNER_LEVEL, isCompanyOrder ? basePrice : totalPrice),
+        washerId: requestedWasherId,
+        ...(isHomeService === false && station
+          ? { deliveryMode: deliveryMode === 'PICKUP' ? 'PICKUP' : 'SELF', pickupFee: pickupFeeAmount }
+          : {}),
         status: 'PENDING',
         scheduledAt: scheduledAt ? new Date(scheduledAt) : null,
         isSubscriptionOrder: useSubscription || false,
@@ -404,7 +475,10 @@ export async function POST(request: NextRequest) {
         service: true,
         car: true,
         company: { select: { id: true, name: true } },
-        ...(stationId ? { station: true } : {}),
+        station: true,
+        ...(requestedWasherId
+          ? { washer: { include: { user: { select: { name: true, phone: true } } } } }
+          : {}),
       },
     });
 
@@ -437,6 +511,27 @@ export async function POST(request: NextRequest) {
     // persisted (PATCH /api/washers/[userId]).
     // -----------------------------------------------------------------
     try {
+      // BUG-010 : demande adressée à UN laveur précis → lui seul est notifié.
+      if (order.washerId) {
+        const target = await db.washer.findUnique({
+          where: { id: order.washerId },
+          select: { userId: true },
+        });
+        if (target) {
+          await db.notification
+            .create({
+              data: {
+                userId: target.userId,
+                title: 'Demande de prestation',
+                message: `${client.name || 'Un client'} vous demande une prestation : ${service.name} — ${address}`,
+                type: 'NEW_ORDER',
+                data: JSON.stringify({ orderId: order.id, orderNumber }),
+              },
+            })
+            .catch(() => undefined);
+          emitRealtime([`user:${target.userId}`], 'order:new', order);
+        }
+      } else {
       const onlineWashers = await db.washer.findMany({
         where: {
           isAvailable: true,
@@ -470,6 +565,7 @@ export async function POST(request: NextRequest) {
           order
         );
       }
+      } // fin diffusion générale (pas de laveur présélectionné)
     } catch (notifyError) {
       // Notifications are best-effort — the order must not fail because of them.
       console.error('New-order notification error:', notifyError);
@@ -571,8 +667,13 @@ export async function PATCH(request: NextRequest) {
       const isOwnOrder = existingOrder.washerId === washer.id;
       const isSelfAssign =
         status === 'ACCEPTED' && existingOrder.status === 'PENDING' && !existingOrder.washerId;
+      // BUG-010 : une demande DIRECTE (laveur présélectionné) naît PENDING et
+      // déjà attribuée — le laveur doit pouvoir la REFUSER (« Demande
+      // refusée » côté client) avant de l'avoir acceptée. PENDING est donc
+      // annulable par le laveur attribué (jamais pour les commandes du bassin
+      // commun, dont washerId est null → isOwnOrder faux).
       const isOwnCancel =
-        status === 'CANCELLED' && isOwnOrder && ['ACCEPTED', 'EN_ROUTE'].includes(existingOrder.status);
+        status === 'CANCELLED' && isOwnOrder && ['PENDING', 'ACCEPTED', 'EN_ROUTE'].includes(existingOrder.status);
 
       // Availability is enforced SERVER-SIDE: an offline washer cannot grab
       // jobs from the pool (the toggle is persisted via PATCH /api/washers/[userId]).

@@ -147,14 +147,40 @@ export async function POST(request: NextRequest) {
     const systemPrompt = buildSystemPrompt(kb, profile, userCtx);
 
     // Appel LLM (backend uniquement).
-    const zai = await ZAI.create();
-    const completion = await zai.chat.completions.create({
-      messages: [
-        { role: 'assistant', content: systemPrompt },
-        ...messages.map((m) => ({ role: m.role as 'user' | 'assistant', content: m.content })),
-      ],
-      thinking: { type: 'disabled' },
-    });
+    // BUG-008 : le SDK z-ai-web-dev-sdk lit un FICHIER .z-ai-config
+    // (cwd / $HOME / /etc) et ne lit AUCUNE variable d'environnement. Sur un
+    // serveur déployé sans ce fichier, ZAI.create() lève une exception à
+    // CHAQUE appel → l'assistant répondait 500 en boucle (« hors service »).
+    // On renvoie désormais un diagnostic actionnable au lieu d'une erreur brute.
+    let zai: Awaited<ReturnType<typeof ZAI.create>>;
+    try {
+      zai = await ZAI.create();
+    } catch (configError) {
+      console.error('[Soco] SDK IA non configuré sur ce serveur :', configError);
+      return NextResponse.json(
+        {
+          error:
+            "L'assistant Soco n'est pas configuré sur ce serveur (fichier .z-ai-config absent du VPS). L'équipe technique doit l'installer (baseUrl + apiKey) puis redémarrer l'application. En attendant, appelez le +228 71 99 81 55.",
+          notConfigured: true,
+        },
+        { status: 503 }
+      );
+    }
+
+    // BUG-008 : aucun délai n'était appliqué — une requête lente ou pendante
+    // laissait la bulle « en attente » indéfiniment. Timeout explicite 30 s.
+    const completion = await Promise.race([
+      zai.chat.completions.create({
+        messages: [
+          { role: 'assistant', content: systemPrompt },
+          ...messages.map((m) => ({ role: m.role as 'user' | 'assistant', content: m.content })),
+        ],
+        thinking: { type: 'disabled' },
+      }),
+      new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error('LLM_TIMEOUT')), 30_000)
+      ),
+    ]);
 
     let reply = completion.choices[0]?.message?.content?.trim() || '';
     if (!reply) {
@@ -202,6 +228,15 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({ reply, escalated, ticketId, supportPhone: SUPPORT_PHONE });
   } catch (error) {
+    if (error instanceof Error && error.message === 'LLM_TIMEOUT') {
+      return NextResponse.json(
+        {
+          error:
+            "Soco met trop de temps à répondre. Reformulez votre question ou appelez le +228 71 99 81 55.",
+        },
+        { status: 504 }
+      );
+    }
     console.error('Support chat error:', error);
     return NextResponse.json(
       {

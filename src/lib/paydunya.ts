@@ -35,6 +35,8 @@ export function getAppBaseUrl(): string {
   return url.replace(/\/+$/, '');
 }
 
+export { getBaseUrlFromRequest } from '@/lib/payment-settings';
+
 export interface PaydunyaInvoice {
   token: string;
   checkoutUrl: string;
@@ -76,6 +78,7 @@ export async function createPaydunyaInvoice(params: {
   amount: number;
   description: string;
   customData?: Record<string, string>;
+  baseUrl?: string; // BUG-004 : origine de la requête cliente (retour de paiement)
 }): Promise<PaydunyaInvoice> {
   const config = await getPaymentConfig();
   const creds = config.paydunya;
@@ -100,9 +103,9 @@ export async function createPaydunyaInvoice(params: {
     //   return_url   → le client revient dans l'app (onglet Portefeuille)
     //   cancel_url   → le client revient dans l'app après annulation
     actions: {
-      callback_url: `${getAppBaseUrl()}/api/payment/paydunya/webhook`,
-      return_url: `${getAppBaseUrl()}/?paydunya=return`,
-      cancel_url: `${getAppBaseUrl()}/?paydunya=return`,
+      callback_url: `${params.baseUrl || getAppBaseUrl()}/api/payment/paydunya/webhook`,
+      return_url: `${params.baseUrl || getAppBaseUrl()}/?paydunya=return`,
+      cancel_url: `${params.baseUrl || getAppBaseUrl()}/?paydunya=return`,
     },
   };
 
