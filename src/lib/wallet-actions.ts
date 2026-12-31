@@ -9,6 +9,7 @@
 
 import { db } from '@/lib/db';
 import { notify } from '@/lib/notify';
+import { recordWasherWithdrawal } from '@/lib/provider-ledger';
 
 type DepositAction = 'validate' | 'reject';
 type WithdrawalAction = 'approve' | 'reject';
@@ -183,14 +184,25 @@ export async function processWithdrawal(
           throw new Error('COMMISSION_DEBT');
         }
 
-        const washer = await tx.washer.update({
+        // BUG-007 : le décompte passe par le registre comptable (écriture
+        // WITHDRAWAL, idempotente) — plus jamais de mutation silencieuse.
+        const ledgerOk = await recordWasherWithdrawal(tx, {
+          washerId: withdrawal.washerId,
+          withdrawalId: withdrawal.id,
+          amount: withdrawal.amount,
+        });
+        if (!ledgerOk) {
+          throw new Error('ALREADY_PROCESSED');
+        }
+
+        const washer = await tx.washer.findUnique({
           where: { id: withdrawal.washerId },
-          data: { totalEarnings: { decrement: withdrawal.amount } },
+          select: { totalEarnings: true },
         });
 
         // Roll the whole transaction back if the earnings went negative
         // (concurrent-withdrawal race).
-        if (washer.totalEarnings < 0) {
+        if (!washer || washer.totalEarnings < 0) {
           throw new Error('INSUFFICIENT_EARNINGS');
         }
 

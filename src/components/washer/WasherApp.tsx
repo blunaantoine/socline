@@ -229,6 +229,15 @@ export function WasherApp() {
   const [showChat, setShowChat] = useState(false);
   const [conversation, setConversation] = useState<Conversation | null>(null);
   const [washerData, setWasherData] = useState<WasherType | null>(null);
+  // BUG-007 : registre comptable (gains/commissions vérifiables) + agrégats.
+  const [ledger, setLedger] = useState<any[]>([]);
+  const [financials, setFinancials] = useState<{
+    gainsAvailable: number;
+    cashDebt: number;
+    netWithdrawable: number;
+    commissionsTotal: number;
+    cashCollectedTotal: number;
+  } | null>(null);
   // Portefeuille du laveur (solde utilisable pour régler la commission espèces)
   const [walletData, setWalletData] = useState<{ balance: number } | null>(null);
   const [partnerLevel, setPartnerLevel] = useState<any>(null);
@@ -302,6 +311,8 @@ export function WasherApp() {
 
       if (data.success && data.washer) {
         setWasherData(data.washer as WasherType);
+        if (Array.isArray(data.ledger)) setLedger(data.ledger);
+        if (data.financials) setFinancials(data.financials);
         // Contrat de Partenariat, Article 5: progressive partner level
         setPartnerLevel(data.partnerLevel || null);
         // First load: adopt the PERSISTED availability (source of truth).
@@ -2140,7 +2151,10 @@ function WasherEarnings({ stats, onBack, onRefreshBalance, onRefreshWallet, isRe
 
       {/* Commission espèces à régler — le laveur a encaissé le paiement en
           espèces : la part SOCLINE (commission) lui est due et doit être
-          reversée à la plateforme avant tout retrait. */}
+          reversée à la plateforme avant tout retrait.
+          BUG-007 (compte YTRDR) : le règlement peut provenir du PORTEFEUILLE
+          de recharge OU des GAINS (netting) — plus de blocage contradictoire
+          « portefeuille vide » alors que des gains sont affichés. */}
       {stats.cashDebt > 0 && (
         <Card className="border-2 border-[#FF9800] bg-[#FFF8F0]">
           <CardContent className="p-4">
@@ -2165,12 +2179,12 @@ function WasherEarnings({ stats, onBack, onRefreshBalance, onRefreshWallet, isRe
                   </p>
                 )}
                 <div className="flex items-center justify-between mt-2 text-xs">
-                  <span className="text-[#757575]">Gains totaux : <b>{stats.totalEarnings.toLocaleString('fr-FR')} XOF</b></span>
-                  <span className="text-[#2E7D32] font-medium">Disponible : <b>{(stats.totalEarnings - stats.cashDebt).toLocaleString('fr-FR')} XOF</b></span>
+                  <span className="text-[#757575]">Gains disponibles : <b>{stats.totalEarnings.toLocaleString('fr-FR')} XOF</b></span>
+                  <span className="text-[#2E7D32] font-medium">Solde net : <b>{Math.max(0, stats.totalEarnings - stats.cashDebt).toLocaleString('fr-FR')} XOF</b></span>
                 </div>
                 <Button
                   onClick={handleSettleCommission}
-                  disabled={isSettling || stats.walletBalance <= 0}
+                  disabled={isSettling || stats.totalEarnings + stats.walletBalance <= 0}
                   className="w-full mt-3 bg-[#C2410C] hover:bg-[#9A3412] text-white font-semibold"
                 >
                   {isSettling ? (
@@ -2178,18 +2192,24 @@ function WasherEarnings({ stats, onBack, onRefreshBalance, onRefreshWallet, isRe
                   ) : (
                     <Wallet className="w-4 h-4 mr-2" />
                   )}
-                  Régler depuis mon portefeuille
+                  {stats.walletBalance > 0
+                    ? 'Régler depuis mon portefeuille'
+                    : 'Régler depuis mes gains'}
                 </Button>
-                {stats.walletBalance <= 0 ? (
-                  <p className="text-xs text-center text-[#E65100] mt-2 font-medium">
-                    Portefeuille vide — rechargez-le d'abord pour régler la commission.
-                  </p>
-                ) : (
-                  <p className="text-xs text-center text-[#6B6B6B] mt-2">
-                    Solde du portefeuille : {stats.walletBalance.toLocaleString('fr-FR')} XOF
-                    {stats.walletBalance < stats.cashDebt && ' — règlement partiel possible'}
-                  </p>
-                )}
+                <p className="text-xs text-center text-[#6B6B6B] mt-2">
+                  {stats.walletBalance > 0
+                    ? `Portefeuille : ${stats.walletBalance.toLocaleString('fr-FR')} XOF`
+                    : 'Portefeuille de recharge vide'}
+                  {' · '}Gains : {stats.totalEarnings.toLocaleString('fr-FR')} XOF
+                  {stats.walletBalance > 0 &&
+                    stats.walletBalance + stats.totalEarnings < stats.cashDebt &&
+                    ' — règlement partiel possible'}
+                </p>
+                <p className="text-[11px] text-[#8D6E63] mt-1.5 leading-relaxed">
+                  Le règlement utilise d'abord votre portefeuille de recharge, puis prélève le
+                  complément sur vos gains — chaque règlement est enregistré dans votre
+                  historique financier.
+                </p>
               </div>
             </div>
           </CardContent>

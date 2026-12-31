@@ -2,20 +2,36 @@ import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/lib/db';
 import { requireAuth } from '@/lib/auth';
 import { notify } from '@/lib/notify';
+import { settleCashDebt } from '@/lib/provider-ledger';
 
 // POST /api/washers/settle-commission
 // ---------------------------------------------------------------
-// The washer repays his outstanding CASH commission debt (cashDebt) from
-// his WALLET balance. This is the self-service recovery path: he collects
-// cash from clients, so the platform's commission must come back before
-// he can withdraw his earnings (a guard on POST /api/withdrawals blocks
-// withdrawals above totalEarnings - cashDebt).
+// BUG-007 (compte YTRDR) : le laveur rembourse sa dette de commission
+// espèces (cashDebt). AVANT, seule source admise = solde du portefeuille
+// de recharge → « Portefeuille vide — rechargez-le d'abord » alors que
+// l'écran affichait des gains : contradiction (deux registres disjoints).
+// APRÈS, deux sources au choix :
+//   source "WALLET"   — portefeuille de recharge (comportement historique) ;
+//   source "EARNINGS"  — prélèvement sur les gains disponibles (netting :
+//                        la dette EST la part plateforme d'espèces détenues).
+// Chaque règlement écrit une entrée DEBT_SETTLEMENT dans le registre
+// comptable (vérifiable) + une trace portefeuille le cas échéant.
 //
-// Body: {} — settles as much as possible: min(cashDebt, wallet.balance).
-// Auth: the session washer himself.
+// Body: { source?: "WALLET" | "EARNINGS", amount?: number }
+//   — défauts : source = "EARNINGS" si le portefeuille est vide, sinon
+//     "WALLET" ; montant = toute la dette.
 export async function POST(request: NextRequest) {
   const auth = await requireAuth(request);
   if (!auth.authorized) return auth.response!;
+
+  let body: { source?: string; amount?: number } = {};
+  try {
+    body = await request.json();
+  } catch {
+    body = {};
+  }
+  const requestedSource =
+    body.source === 'WALLET' || body.source === 'EARNINGS' ? body.source : null;
 
   try {
     const washer = await db.washer.findUnique({
@@ -37,79 +53,31 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    // Source : demandée, sinon la plus pertinente automatiquement — les
+    // gains couvrent la dette quand le portefeuille de recharge est vide.
     const wallet = await db.wallet.findUnique({
       where: { userId: auth.user!.id },
     });
+    const source =
+      requestedSource ??
+      (wallet && wallet.balance > 0 ? 'WALLET' : 'EARNINGS');
 
-    if (!wallet || wallet.balance <= 0) {
-      return NextResponse.json(
-        {
-          success: false,
-          error: `Portefeuille insuffisant. Rechargez votre portefeuille pour régler vos ${washer.cashDebt.toLocaleString('fr-FR')} XOF de commission.`,
-          cashDebt: washer.cashDebt,
-          balance: wallet?.balance ?? 0,
-        },
-        { status: 400 }
-      );
-    }
+    const result = await db.$transaction(async (tx) =>
+      settleCashDebt(tx, {
+        washerId: washer.id,
+        amount: body.amount,
+        source,
+        userId: auth.user!.id,
+      })
+    );
 
-    // Settle as much as the wallet allows (partial settlements supported).
-    const settledAmount = Math.min(washer.cashDebt, wallet.balance);
-
-    const result = await db.$transaction(async (tx) => {
-      // Re-read inside the transaction with a balance guard (throw → rollback).
-      const freshWallet = await tx.wallet.findUnique({
-        where: { id: wallet.id },
-      });
-
-      if (!freshWallet || freshWallet.balance < settledAmount) {
-        throw new Error('INSUFFICIENT_BALANCE');
-      }
-
-      const freshWasher = await tx.washer.findUnique({
-        where: { id: washer.id },
-      });
-
-      if (!freshWasher || freshWasher.cashDebt <= 0) {
-        throw new Error('NO_DEBT');
-      }
-
-      const applied = Math.min(freshWasher.cashDebt, settledAmount);
-
-      const transaction = await tx.walletTransaction.create({
-        data: {
-          walletId: freshWallet.id,
-          type: 'COMMISSION_SETTLEMENT',
-          amount: applied,
-          status: 'COMPLETED',
-          description: `Règlement commission espèces — Société SOCLINE`,
-          balanceAfter: freshWallet.balance - applied,
-        },
-      });
-
-      const updatedWallet = await tx.wallet.update({
-        where: { id: freshWallet.id },
-        data: {
-          balance: { decrement: applied },
-          totalSpent: { increment: applied },
-        },
-      });
-
-      const updatedWasher = await tx.washer.update({
-        where: { id: washer.id },
-        data: {
-          cashDebt: { decrement: applied },
-          // BUG-007 : dette soldée → l'échéance disparaît, les restrictions
-          // (retraits + nouvelles acceptations) sont levées immédiatement.
-          ...(freshWasher.cashDebt - applied <= 0 ? { commissionDueAt: null } : {}),
-        },
-      });
-
-      return { transaction, updatedWallet, updatedWasher, applied };
-    });
-
-    const remaining = Math.max(0, result.updatedWasher.cashDebt);
     const fmt = (n: number) => n.toLocaleString('fr-FR');
+    const sourceLabel =
+      result.fromWallet > 0 && result.fromEarnings > 0
+        ? 'portefeuille + gains'
+        : result.fromWallet > 0
+          ? 'portefeuille'
+          : 'gains';
 
     // Notify the washer + every active admin (recovery trace) — best-effort.
     try {
@@ -117,10 +85,10 @@ export async function POST(request: NextRequest) {
         userId: auth.user!.id,
         type: 'payment',
         title: 'Commission réglée ✅',
-        message: remaining > 0
-          ? `${fmt(result.applied)} XOF prélevés de votre portefeuille. Il reste ${fmt(remaining)} XOF de commission à régler.`
-          : `${fmt(result.applied)} XOF prélevés de votre portefeuille. Votre commission est entièrement réglée — vous pouvez retirer vos gains.`,
-        data: { settled: result.applied, remaining },
+        message: result.remainingDebt > 0
+          ? `${fmt(result.settled)} XOF prélevés de vos ${sourceLabel === 'gains' ? 'gains' : 'gains/portefeuille'}. Il reste ${fmt(result.remainingDebt)} XOF de commission à régler.`
+          : `${fmt(result.settled)} XOF réglés via ${sourceLabel}. Votre commission est entièrement réglée — vous pouvez retirer vos gains.`,
+        data: { settled: result.settled, remaining: result.remainingDebt },
       });
 
       const admins = await db.user.findMany({
@@ -133,8 +101,8 @@ export async function POST(request: NextRequest) {
           userId: admin.id,
           type: 'payment',
           title: 'Commission espèces récupérée 💰',
-          message: `${washer.user?.name ?? 'Un laveur'} a réglé ${fmt(result.applied)} XOF de commission${remaining > 0 ? ` (reste dû : ${fmt(remaining)} XOF)` : ' — dette soldée ✅'}.`,
-          data: { washerId: washer.id, settled: result.applied, remaining },
+          message: `${washer.user?.name ?? 'Un laveur'} a réglé ${fmt(result.settled)} XOF de commission${result.remainingDebt > 0 ? ` (reste dû : ${fmt(result.remainingDebt)} XOF)` : ' — dette soldée ✅'}.`,
+          data: { washerId: washer.id, settled: result.settled, remaining: result.remainingDebt },
         });
       }
     } catch (error) {
@@ -143,24 +111,26 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({
       success: true,
-      settled: result.applied,
-      remainingDebt: remaining,
-      balance: result.updatedWallet.balance,
+      settled: result.settled,
+      fromWallet: result.fromWallet,
+      fromEarnings: result.fromEarnings,
+      remainingDebt: result.remainingDebt,
       message:
-        remaining > 0
-          ? `${fmt(result.applied)} XOF réglés. Il reste ${fmt(remaining)} XOF de commission à payer.`
-          : `Commission entièrement réglée (${fmt(result.applied)} XOF) ✅`,
+        result.remainingDebt > 0
+          ? `${fmt(result.settled)} XOF réglés. Il reste ${fmt(result.remainingDebt)} XOF de commission à payer.`
+          : `Commission entièrement réglée (${fmt(result.settled)} XOF) ✅`,
     });
   } catch (error) {
-    if (error instanceof Error && error.message === 'INSUFFICIENT_BALANCE') {
+    const message = error instanceof Error ? error.message : '';
+    if (message.includes('Portefeuille de recharge vide')) {
       return NextResponse.json(
-        { success: false, error: 'Solde du portefeuille insuffisant' },
+        { success: false, error: message },
         { status: 400 }
       );
     }
-    if (error instanceof Error && error.message === 'NO_DEBT') {
+    if (message.includes('Aucun gain disponible')) {
       return NextResponse.json(
-        { success: false, error: 'Aucune commission à régler' },
+        { success: false, error: message },
         { status: 400 }
       );
     }

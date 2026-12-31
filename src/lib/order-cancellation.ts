@@ -24,6 +24,7 @@
 // l'annulation (même atomicité que le changement de statut).
 // ---------------------------------------------------------------------------
 import { db } from '@/lib/db';
+import { recordCancelCompensation } from '@/lib/provider-ledger';
 
 export type CancelActor = 'CLIENT' | 'WASHER' | 'ADMIN';
 
@@ -162,11 +163,14 @@ export async function applyCancellationFinancials(
     }
   }
 
-  // 4) Compensation du laveur (déplacement engagé, frais retenus au client).
+  // 4) Compensation du laveur (déplacement engagé, frais retenus au client)
+  //    — via le registre comptable (BUG-007 : écriture CANCEL_COMPENSATION
+  //    identifiable, idempotente par commande).
   if (compensation > 0 && input.washerId) {
-    await tx.washer.update({
-      where: { id: input.washerId },
-      data: { totalEarnings: { increment: compensation } },
+    await recordCancelCompensation(tx, {
+      washerId: input.washerId,
+      orderId: input.orderId,
+      amount: compensation,
     });
   }
 

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/lib/db';
 import { hashPin, requireAdmin } from '@/lib/auth';
 import { notify } from '@/lib/notify';
+import { settleCashDebt } from '@/lib/provider-ledger';
 
 // POST /api/admin/washers - Create a new washer
 export async function POST(request: NextRequest) {
@@ -151,24 +152,28 @@ export async function GET(request: NextRequest) {
           where: { washerId: washer.id, status: 'COMPLETED' },
         });
 
-        // Commandes payées par le client (totalPrice) + commandes prépayées
-        // (abonnement / entreprise : totalPrice = 0, valeur = basePrice).
-        const [paidSum, prepaidSum] = await Promise.all([
-          db.order.aggregate({
-            where: { washerId: washer.id, status: 'COMPLETED', isSubscriptionOrder: false, isCompanyOrder: false },
-            _sum: { totalPrice: true, commission: true },
+        // BUG-007 : « earnings » = le SOLDE disponible du laveur
+        // (Washer.totalEarnings — même source que son portefeuille) et non
+        // plus un agrégat recalculé divergent (l'ancienne formule comptait
+        // les prestations espèces jamais créditées : deux « gains »
+        // différents pour le même laveur selon l'écran).
+        // Chiffres additionnels lisibles depuis le REGISTRE comptable :
+        // revenu brut cumulé + commissions SOCLINE (vérifiables).
+        const [ledgerEarning, ledgerCommission] = await Promise.all([
+          db.providerLedgerEntry.aggregate({
+            where: { washerId: washer.id, type: 'EARNING' },
+            _sum: { amount: true },
           }),
-          db.order.aggregate({
-            where: { washerId: washer.id, status: 'COMPLETED', OR: [{ isSubscriptionOrder: true }, { isCompanyOrder: true }] },
-            _sum: { basePrice: true, commission: true },
+          db.providerLedgerEntry.aggregate({
+            where: { washerId: washer.id, OR: [{ type: 'COMMISSION' }, { type: 'CASH_COMMISSION_DEBT' }] },
+            _sum: { amount: true },
+            _count: true,
           }),
         ]);
-        const earnings = {
-          _sum: {
-            totalPrice: (paidSum._sum.totalPrice || 0) + (prepaidSum._sum.basePrice || 0),
-            commission: (paidSum._sum.commission || 0) + (prepaidSum._sum.commission || 0),
-          },
-        };
+        const commissionsBooked = await db.order.aggregate({
+          where: { washerId: washer.id, status: 'COMPLETED' },
+          _sum: { commission: true },
+        });
 
         return {
           id: washer.id,
@@ -179,9 +184,14 @@ export async function GET(request: NextRequest) {
           rating: washer.rating,
           totalRatings: washer.totalRatings,
           completedJobs: completedOrders,
-          // Partner share = total collected - commissions actually applied
-          // per order (Contrat Article 5: commission depends on washer level)
-          earnings: (earnings._sum.totalPrice || 0) - (earnings._sum.commission || 0),
+          // Solde disponible — LA même valeur que celle du portefeuille du
+          // laveur (cohérence admin ↔ laveur, exigée par l'audit BUG-007).
+          earnings: washer.totalEarnings,
+          // Chiffres du registre (audit) : revenus cumulés entrés au solde,
+          // commissions inscrites et nombre d'écritures.
+          ledgerEarningsCredited: ledgerEarning._sum.amount || 0,
+          commissionsTotal: commissionsBooked._sum.commission || 0,
+          ledgerCommissionEntries: ledgerCommission._count,
           // Commission espèces à recouvrer (encaissements CASH non soldés)
           cashDebt: washer.cashDebt,
           isAvailable: washer.isAvailable,
@@ -237,64 +247,26 @@ export async function PATCH(request: NextRequest) {
         );
       }
 
+      // BUG-007 : le recouvrement admin utilise le MÊME moteur que le
+      // règlement laveur (settleCashDebt) : portefeuille de recharge d'abord,
+      // sinon prélèvement sur les gains disponibles (netting). Chaque
+      // recouvrement écrit son entrée DEBT_SETTLEMENT dans le registre —
+      // plus jamais de décompte silencieux.
       const wallet = await db.wallet.findUnique({
         where: { userId: washer.userId },
       });
+      const source: 'WALLET' | 'EARNINGS' =
+        wallet && wallet.balance > 0 ? 'WALLET' : 'EARNINGS';
 
-      if (!wallet || wallet.balance <= 0) {
-        return NextResponse.json(
-          {
-            error: `Portefeuille insuffisant (${(wallet?.balance ?? 0).toLocaleString('fr-FR')} XOF). Le laveur doit recharger son portefeuille — la dette de ${washer.cashDebt.toLocaleString('fr-FR')} XOF bloque déjà ses retraits.`,
-            cashDebt: washer.cashDebt,
-            balance: wallet?.balance ?? 0,
-          },
-          { status: 400 }
-        );
-      }
+      const result = await db.$transaction(async (tx) =>
+        settleCashDebt(tx, {
+          washerId: washer.id,
+          source,
+          userId: washer.userId,
+        })
+      );
 
-      const recovered = Math.min(washer.cashDebt, wallet.balance);
-
-      const result = await db.$transaction(async (tx) => {
-        const freshWallet = await tx.wallet.findUnique({ where: { id: wallet.id } });
-        if (!freshWallet || freshWallet.balance < recovered) {
-          throw new Error('INSUFFICIENT_BALANCE');
-        }
-
-        const freshWasher = await tx.washer.findUnique({ where: { id: washer.id } });
-        if (!freshWasher || freshWasher.cashDebt <= 0) {
-          throw new Error('NO_DEBT');
-        }
-
-        const applied = Math.min(freshWasher.cashDebt, recovered);
-
-        const transaction = await tx.walletTransaction.create({
-          data: {
-            walletId: freshWallet.id,
-            type: 'COMMISSION_SETTLEMENT',
-            amount: applied,
-            status: 'COMPLETED',
-            description: 'Recouvrement commission espèces — par administrateur SOCLINE',
-            balanceAfter: freshWallet.balance - applied,
-          },
-        });
-
-        const updatedWallet = await tx.wallet.update({
-          where: { id: freshWallet.id },
-          data: {
-            balance: { decrement: applied },
-            totalSpent: { increment: applied },
-          },
-        });
-
-        const updatedWasher = await tx.washer.update({
-          where: { id: washer.id },
-          data: { cashDebt: { decrement: applied } },
-        });
-
-        return { transaction, updatedWallet, updatedWasher, applied };
-      });
-
-      const remaining = Math.max(0, result.updatedWasher.cashDebt);
+      const remaining = result.remainingDebt;
       const fmt = (n: number) => n.toLocaleString('fr-FR');
 
       // Trace: notify the washer — best-effort.
@@ -304,9 +276,9 @@ export async function PATCH(request: NextRequest) {
           type: 'payment',
           title: 'Commission recouvrée 💰',
           message: remaining > 0
-            ? `${fmt(result.applied)} XOF de commission ont été prélevés sur votre portefeuille par l'administration. Reste dû : ${fmt(remaining)} XOF.`
-            : `${fmt(result.applied)} XOF de commission ont été prélevés sur votre portefeuille par l'administration. Votre dette est soldée ✅`,
-          data: { recovered: result.applied, remaining },
+            ? `${fmt(result.settled)} XOF de commission ont été prélevés par l'administration (${result.fromWallet > 0 ? 'portefeuille' : 'gains'}). Reste dû : ${fmt(remaining)} XOF.`
+            : `${fmt(result.settled)} XOF de commission ont été prélevés par l'administration (${result.fromWallet > 0 ? 'portefeuille' : 'gains'}). Votre dette est soldée ✅`,
+          data: { recovered: result.settled, remaining },
         });
       } catch (error) {
         console.warn('[AdminRecoverCommission] notification failed:', error);
@@ -314,13 +286,12 @@ export async function PATCH(request: NextRequest) {
 
       return NextResponse.json({
         success: true,
-        recovered: result.applied,
+        recovered: result.settled,
         remainingDebt: remaining,
-        balance: result.updatedWallet.balance,
         message:
           remaining > 0
-            ? `${fmt(result.applied)} XOF recouvrés. Reste dû : ${fmt(remaining)} XOF.`
-            : `Commission entièrement recouvrée (${fmt(result.applied)} XOF) ✅`,
+            ? `${fmt(result.settled)} XOF recouvrés. Reste dû : ${fmt(remaining)} XOF.`
+            : `Commission entièrement recouvrée (${fmt(result.settled)} XOF) ✅`,
       });
     }
 

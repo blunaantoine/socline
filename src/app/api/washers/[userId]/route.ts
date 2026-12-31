@@ -60,9 +60,44 @@ export async function GET(
       cancellationRate,
     });
 
+    // BUG-007 — registre comptable : les 20 dernières écritures du laveur
+    // (gains, commissions, règlements, retraits) + agrégats de vérification,
+    // pour que « chaque gain et chaque commission » soit consultable depuis
+    // le portefeuille du laveur (règle fondamentale du rapport).
+    const [ledger, commissionsBooked, cashCollected] = await Promise.all([
+      db.providerLedgerEntry.findMany({
+        where: { washerId: washer.id },
+        orderBy: { createdAt: 'desc' },
+        take: 20,
+      }),
+      db.order.aggregate({
+        where: { washerId: washer.id, status: 'COMPLETED' },
+        _sum: { commission: true },
+      }),
+      db.order.aggregate({
+        where: {
+          washerId: washer.id,
+          status: 'COMPLETED',
+          payment: { method: 'CASH' },
+          isSubscriptionOrder: false,
+          isCompanyOrder: false,
+        },
+        _sum: { totalPrice: true },
+      }),
+    ]);
+
     return NextResponse.json({
       success: true,
       washer,
+      financials: {
+        // Agrégats du registre — cohérents avec le portefeuille affiché.
+        gainsAvailable: washer.totalEarnings,
+        cashDebt: washer.cashDebt,
+        netWithdrawable: Math.max(0, washer.totalEarnings - washer.cashDebt),
+        commissionsTotal: commissionsBooked._sum.commission || 0,
+        cashCollectedTotal: cashCollected._sum.totalPrice || 0,
+      },
+      ledger,
       partnerLevel: {
         ...partnerLevel,
         stats: {

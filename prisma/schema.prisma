@@ -247,6 +247,7 @@ model Washer {
   withdrawals    WasherWithdrawal[]
   withdrawalNumbers WasherWithdrawalNumber[]
   favorites      Favorite[] @relation("WasherFavorites") // Clients who favorited this washer
+  ledger         ProviderLedgerEntry[] // BUG-007 — registre comptable
   stationId      String?
   station        Station? @relation(fields: [stationId], references: [id])
 
@@ -291,7 +292,22 @@ model Station {
   // Owner relationship - the station owner (washer with type STATION_OWNER)
   ownerId     String?  // User ID of the station owner
   owner       User?    @relation("StationOwner", fields: [ownerId], references: [id])
-  
+
+  // -----------------------------------------------------------------
+  // BUG-006 — portefeuille des stations partenaires.
+  // Agrégats tenus en cohérence avec le registre comptable
+  // (ProviderLedgerEntry) : chaque variation provient d'UNE écriture
+  // identifiable (prestation, commission, retrait, correction).
+  //   earningsBalance : solde net disponible (revenus − commissions − retraits)
+  //   totalEarnings   : revenus cumulés (part station, avant commission)
+  //   commissionTotal : commissions SOCLINE prélevées au total
+  //   cashDebt        : commissions dues sur les encaissements en espèces
+  // -----------------------------------------------------------------
+  earningsBalance Float  @default(0)
+  totalEarnings   Float  @default(0)
+  commissionTotal Float  @default(0)
+  cashDebt        Float  @default(0)
+
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
@@ -299,6 +315,8 @@ model Station {
   washers     Washer[]
   services    Service[]
   orders      Order[]
+  ledger      ProviderLedgerEntry[]
+  withdrawals StationWithdrawal[]
 
   @@map("stations")
 }
@@ -427,7 +445,20 @@ model Order {
   cancellationFee   Float?     // Frais retenus (déplacement/compensation)
   washerCompensation Float?    // Part de la compensation créditée au laveur
 
-  
+  // -----------------------------------------------------------------
+  // ÉVOLUTION-002 — récupération et convoyage du véhicule vers la station.
+  //   "SELF"    : le client conduit lui-même son véhicule à la station.
+  //   "PICKUP"  : un prestataire identifié récupère le véhicule chez le
+  //               client et le convoye jusqu'à la station partenaire.
+  // Le montant de frais (pickupFee) est communiqué AVANT validation ;
+  // les responsabilités applicables sont affichées avant confirmation.
+  // -----------------------------------------------------------------
+  deliveryMode      String?    // null | "SELF" | "PICKUP"
+  pickupFee         Float?     // Frais de convoyage facturés au client (0 si offert)
+  keysHandedAt      DateTime?  // Confirmation de remise des clés au chauffeur
+  stationReceivedAt DateTime?  // Confirmation de réception du véhicule à la station
+
+
   createdAt       DateTime     @default(now())
   updatedAt       DateTime     @updatedAt
 
@@ -437,6 +468,7 @@ model Order {
   tracking        TrackingEvent[]
   conversation    Conversation?
   subscriptionUsage  SubscriptionUsage?
+  ledger          ProviderLedgerEntry[] // BUG-007 — écritures comptables liées
 
   @@map("orders")
 }
@@ -557,6 +589,43 @@ model Promotion {
   updatedAt       DateTime       @updatedAt
 
   @@map("promotions")
+}
+
+// ---------------------------------------------------------------------------
+// ÉVOLUTIONS 003 / 004 / 005 — contenus administrables (carrousels, pub).
+// Une seule table générique : chaque « slide » appartient à un EMPLACEMENT
+// (slot) précis de l'application, administré depuis le panneau d'admin.
+//   HOMEPAGE_CAROUSEL_2 — 2e carrousel de l'accueil (après « Laveurs
+//                          disponibles ») — ÉVOLUTION-003
+//   PAYMENT_STEP        — carrousel à l'étape de paiement — ÉVOLUTION-004
+//   TRACKING_ACCEPTED / TRACKING_EN_ROUTE / TRACKING_WASHING / TRACKING_DONE
+//   ORDER_HISTORY       — espaces publicitaires du suivi — ÉVOLUTION-005
+// Impressions/clics alimentent les statistiques demandées (admin).
+// ---------------------------------------------------------------------------
+model ContentSlide {
+  id          String    @id @default(cuid())
+
+  slot        String    // Emplacement (voir liste ci-dessus)
+  title       String?
+  description String?
+  image       String?   // data URL / chemin sous /public
+  targetUrl   String?   // Lien de redirection (facultatif)
+
+  isActive    Boolean   @default(true)
+  sortOrder   Int       @default(0)
+
+  // Diffusion : période optionnelle
+  startDate   DateTime?
+  endDate     DateTime?
+
+  // Statistiques publicitaires (ÉVOLUTION-005)
+  impressions Int       @default(0)
+  clicks      Int       @default(0)
+
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@map("content_slides")
 }
 
 // Notification model
@@ -702,6 +771,10 @@ model WalletTransaction {
   paydunyaToken   String?           // Token de la facture PayDunya
   paydunyaUrl     String?           // URL de la page de paiement PayDunya
   paydunyaStatusCheckedAt DateTime? // Dernière vérification du statut PayDunya
+
+  // Chariow (ÉVOLUTION-001 — checkout produit + confirmation serveur « Pulse »)
+  checkoutUrl     String?           // Page de paiement du fournisseur (générique)
+  providerSaleId  String?           // Identifiant de vente chez le fournisseur (ex. sale Chariow)
   
   // USSD confirmation
   ussdCode        String?           // USSD code generated
@@ -740,11 +813,70 @@ model MobileMoneyOperator {
   // Validation settings
   minAmount       Float    @default(100)
   maxAmount       Float    @default(500000)
-  
+
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
-  
+
   @@map("mobile_money_operators")
+}
+
+// ---------------------------------------------------------------------------
+// BUG-007 — registre comptable des prestataires (laveurs et stations).
+//
+// Règle fondamentale du rapport : « chaque gain et chaque commission doivent
+// correspondre à une opération réelle, identifiable et vérifiable dans
+// l'historique financier ». Les agrégats historiques (Washer.totalEarnings,
+// Washer.cashDebt, Station.earningsBalance…) restent les soldes affichés,
+// mais TOUTE variation passe désormais par UNE écriture ici :
+//   - une prestation terminée → EARNING (+ part nette) + COMMISSION (− part
+//     plateforme) ou CASH_COMMISSION_DEBT (dette espèces) ;
+//   - un retrait → WITHDRAWAL ; un règlement de dette → DEBT_SETTLEMENT ;
+//   - une compensation d'annulation → CANCEL_COMPENSATION ;
+//   - une correction admin → CORRECTION (jamais de mutation silencieuse).
+// La cohérence agrégats ↔ écritures est contrôlable par scripts/audit-finances.ts
+// (audit des écritures en base, exigé par le rapport — pas seulement l'affichage).
+// ---------------------------------------------------------------------------
+enum ProviderLedgerType {
+  EARNING               // Crédit de prestation (part nette prestataire)
+  COMMISSION            // Commission SOCLINE prélevée (débit prestataire)
+  CASH_COMMISSION_DEBT  // Commission due sur un encaissement en espèces
+  DEBT_SETTLEMENT       // Règlement de la dette de commission espèces
+  WITHDRAWAL            // Retrait vers Mobile Money
+  CANCEL_COMPENSATION   // Compensation d'annulation (frais de déplacement)
+  REFUND_ADJUSTMENT     // Ajustement suite à remboursement/annulation
+  CORRECTION            // Correction comptable admin (motivée et tracée)
+}
+
+model ProviderLedgerEntry {
+  id            String            @id @default(cuid())
+
+  // Bénéficiaire : laveur indépendant OU station partenaire (exclusifs)
+  washerId      String?
+  washer        Washer?           @relation(fields: [washerId], references: [id], onDelete: Cascade)
+  stationId     String?
+  station       Station?          @relation(fields: [stationId], references: [id], onDelete: Cascade)
+
+  type          ProviderLedgerType
+  amount        Float             // Signé : + crédit prestataire / − débit
+  balanceAfter  Float             // Solde du compte prestataire APRÈS l'écriture
+
+  // Origine : la prestation concernée (gain, commission, compensation…)
+  orderId       String?
+  order         Order?            @relation(fields: [orderId], references: [id], onDelete: SetNull)
+
+  paymentMethod String?           // CASH | WALLET | ABONNEMENT | ENTREPRISE…
+  description   String?
+
+  // Retraits : origine des fonds et destination
+  withdrawalId  String?          // Retrait concerné (laveur ou station)
+  createdAt     DateTime          @default(now())
+
+  // Anti-doublon : une écriture donnée n'existe qu'UNE fois par commande
+  // (EARNING/COMMISSION/CASH_COMMISSION_DEBT par commande) ; les types sans
+  // orderId (retraits, corrections) gardent NULL → lignes distinctes.
+  @@unique([orderId, type])
+
+  @@map("provider_ledger_entries")
 }
 
 // Subscription Plan (Les 4 forfaits)
@@ -930,6 +1062,33 @@ model WasherWithdrawal {
   updatedAt       DateTime          @updatedAt
 
   @@map("washer_withdrawals")
+}
+
+// BUG-006 — demandes de retrait des stations partenaires (même mécanique
+// que les laveurs : demande station → validation admin → décompte du solde).
+model StationWithdrawal {
+  id              String            @id @default(cuid())
+  stationId       String
+  station         Station           @relation(fields: [stationId], references: [id], onDelete: Cascade)
+
+  amount          Float             // Montant demandé
+  fee             Float             @default(0) // Frais de retrait
+
+  phoneNumber     String            // Numéro Mobile Money de destination
+  operator        String            // "Mixx by Yas" | "Flooz"
+
+  status          WithdrawalStatus  @default(PENDING)
+
+  adminNotes      String?
+  processedBy     String?           // Admin ID
+  processedAt     DateTime?
+
+  transactionRef  String?           // Référence Mobile Money
+
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+
+  @@map("station_withdrawals")
 }
 
 // Support Ticket (demande remontée par l'assistant IA « Soco » quand un

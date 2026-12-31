@@ -9,6 +9,12 @@ import {
   type CancelActor,
 } from '@/lib/order-cancellation';
 import { getCommissionDeadlineHours } from '@/lib/commission';
+import {
+  applyCompletionCredits,
+  stationCommissionFor,
+  getStationCommissionPercent,
+  type CompletionCreditResult,
+} from '@/lib/provider-ledger';
 import { emitRealtime } from '@/lib/realtime';
 import { notifyOrderStatusChange } from '@/lib/order-notifications';
 
@@ -316,7 +322,15 @@ export async function PATCH(
       const commissionBase = (existingOrder.isSubscriptionOrder || existingOrder.isCompanyOrder)
         ? (existingOrder.basePrice ?? 0)
         : (existingOrder.totalPrice ?? 0);
-      updateData.commission = commissionForLevel(partnerLevel, commissionBase);
+      // BUG-006 : prestation EN STATION → commission au TAUX STATION
+      // (settings `station_commission_percent`, défaut 25 % — taux à
+      // vérifier avant généralisation), PAS au taux progressif du laveur.
+      if (existingOrder.stationId) {
+        const stationPercent = await getStationCommissionPercent();
+        updateData.commission = stationCommissionFor(stationPercent, commissionBase);
+      } else {
+        updateData.commission = commissionForLevel(partnerLevel, commissionBase);
+      }
     }
 
     // Credit the washer when the order transitions to COMPLETED
@@ -341,19 +355,13 @@ export async function PATCH(
     // seule la part nette du partenaire est créditée.
     // -----------------------------------------------------------------
     const isCash = !isPrepaid && (existingOrder.payment?.method ?? null) === 'CASH';
-    const washerAmount = isCompletion && !isCash
-      ? Math.max(0, totalPrice - commission)
-      : 0;
-    const cashDebtIncrement = isCompletion && isCash ? commission : 0;
-    // Montant affiché dans la notification de complétion : en CASH c'est la
-    // somme ENCAISSÉE physiquement (pas un crédit de gains), sinon la part
-    // effectivement créditée.
-    const notifiedAmount = isCompletion ? (isCash ? totalPrice : washerAmount) : 0;
 
     // BUG-007 : échéance de régularisation posée en même temps que la dette de
-    // commission (1 à 3 h, configurable — settings `commission_deadline_hours`).
+    // commission espèces du LAVEUR INDÉPENDANT (1 à 3 h, configurable —
+    // settings `commission_deadline_hours`). En station, la dette est portée
+    // par la station (BUG-006) : pas d'échéance laveur.
     const commissionDeadline =
-      cashDebtIncrement > 0
+      isCompletion && isCash && !existingOrder.stationId && commission > 0
         ? new Date(Date.now() + (await getCommissionDeadlineHours()) * 3_600_000)
         : null;
 
@@ -381,6 +389,7 @@ export async function PATCH(
       // BUG-005 : résultat transporté via le retour de la transaction (le CFA
       // de TypeScript ne suit pas les affectations dans les closures).
       let cancellationFinancials: CancellationFinancialsResult | null = null;
+      let creditResult: CompletionCreditResult | null = null;
       if (status === 'CANCELLED') {
         cancellationFinancials = await applyCancellationFinancials(tx, {
           orderId,
@@ -403,27 +412,34 @@ export async function PATCH(
         });
       }
 
-      // Credit the washer: completedJobs always; totalEarnings ONLY for
-      // WALLET-paid orders (CASH money never enters the app balance — the
-      // washer already holds it physically). For CASH orders the platform
-      // commission is simultaneously booked as the washer's cashDebt.
-      if (isCompletion && updatedOrder.washerId) {
-        await tx.washer.update({
-          where: { id: updatedOrder.washerId },
-          data: {
-            completedJobs: { increment: 1 },
-            ...(washerAmount > 0
-              ? { totalEarnings: { increment: washerAmount } }
-              : {}),
-            ...(cashDebtIncrement > 0
-              ? {
-                  cashDebt: { increment: cashDebtIncrement },
-                  // BUG-007 : échéance de régularisation (1 à 3 h).
-                  ...(commissionDeadline ? { commissionDueAt: commissionDeadline } : {}),
-                }
-              : {}),
-          },
+      // Credit the beneficiary (station for station orders, washer otherwise):
+      // completedJobs always; earnings ONLY for WALLET/prepaid orders (CASH
+      // money never enters the app balance — the prestataire already holds it
+      // physically). CASH commission is booked as cashDebt. Every movement
+      // writes a ProviderLedgerEntry (BUG-007 : registre vérifiable, idempotent).
+      if (isCompletion) {
+        creditResult = await applyCompletionCredits(tx, {
+          id: updatedOrder.id,
+          orderNumber: updatedOrder.orderNumber,
+          stationId: updatedOrder.stationId,
+          washerId: updatedOrder.washerId,
+          basePrice: updatedOrder.basePrice ?? 0,
+          totalPrice: updatedOrder.totalPrice ?? 0,
+          commission: updatedOrder.commission ?? 0,
+          isSubscriptionOrder: updatedOrder.isSubscriptionOrder ?? false,
+          isCompanyOrder: updatedOrder.isCompanyOrder ?? false,
+          paymentMethod: (updatedOrder.payment?.method ?? null) as string | null,
         });
+        if (creditResult.credited && updatedOrder.washerId) {
+          await tx.washer.update({
+            where: { id: updatedOrder.washerId },
+            data: {
+              completedJobs: { increment: 1 },
+              // BUG-007 : échéance de régularisation (1 à 3 h).
+              ...(commissionDeadline ? { commissionDueAt: commissionDeadline } : {}),
+            },
+          });
+        }
       }
 
       // Cash collection is final at COMPLETED (the washer holds the money):
@@ -462,11 +478,20 @@ export async function PATCH(
         }
       }
 
-      return { order: updatedOrder, cancellationFinancials };
+      return { order: updatedOrder, cancellationFinancials, creditResult };
     });
 
     const order = txOutcome.order;
     const cancellationFinancials = txOutcome.cancellationFinancials;
+    const creditResult = txOutcome.creditResult as CompletionCreditResult | null;
+    // Montant affiché dans la notification de complétion : en CASH c'est la
+    // somme ENCAISSÉE physiquement (pas un crédit de gains), sinon la part
+    // effectivement créditée (laveur ou station — BUG-006).
+    const notifiedAmount = isCompletion
+      ? isCash
+        ? totalPrice
+        : creditResult?.washerAmount || creditResult?.stationAmount || 0
+      : 0;
 
     // Create tracking event (kept from the original route behavior)
     await db.trackingEvent.create({
@@ -540,7 +565,7 @@ export async function PATCH(
         ? {
             washerAmount: notifiedAmount,
             paymentMethod: isCash ? 'CASH' as const : 'WALLET' as const,
-            commissionAmount: cashDebtIncrement,
+            commissionAmount: creditResult?.cashDebtIncrement ?? 0,
           }
         : {}),
     });
