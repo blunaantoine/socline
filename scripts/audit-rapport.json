@@ -1,0 +1,72 @@
+{
+  "generatedAt": "2026-12-31T10:48:06.205Z",
+  "mode": "read-only",
+  "anomalies": 1,
+  "washers": [
+    {
+      "washerId": "cmyatg8ov000ak77mldxu1xsj",
+      "userId": "cmyatg8ou0008k77m1sa2f3n3",
+      "name": "Laveur Test",
+      "phone": "90234567",
+      "stocke": {
+        "totalEarnings": 1000,
+        "cashDebt": 0
+      },
+      "attendu": {
+        "totalEarnings": 9750,
+        "cashDebt": 3000
+      },
+      "ecart": {
+        "earnings": -8750,
+        "debt": -3000
+      },
+      "ledger": {
+        "entries": 5,
+        "sum": 1000,
+        "coherent": true
+      },
+      "detail": {
+        "prestationsPortefeuille": {
+          "count": 6,
+          "net": 10500
+        },
+        "prestationsEspeces": {
+          "count": 5,
+          "commission": 3750
+        },
+        "compensations": 0,
+        "retraits": {
+          "count": 0,
+          "total": 0
+        },
+        "reglementsWallet": 0,
+        "reglementsGains": 750,
+        "creditNonJustifie": 0
+      }
+    }
+  ],
+  "stations": [
+    {
+      "stationId": "cmyatg8ke0004k77m34wn8ngf",
+      "name": "Socline Centre-Ville",
+      "stocke": {
+        "earningsBalance": 0,
+        "totalEarnings": 0,
+        "commissionTotal": 0,
+        "cashDebt": 0
+      },
+      "attendu": {
+        "earningsBalance": 0,
+        "totalEarnings": 0,
+        "cashDebt": 0
+      },
+      "ecart": {
+        "balance": 0,
+        "gross": 0,
+        "debt": 0
+      },
+      "prestations": 0,
+      "retraits": 0
+    }
+  ]
+}

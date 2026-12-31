@@ -39,7 +39,8 @@ import {
   ChevronDown, Download, Eye, Edit, Trash2, Tag,
   RefreshCw, Loader2, ArrowLeft, LogOut, Percent, Wallet, Phone, Image as ImageIcon, Move, Banknote, Receipt, Video as VideoIcon, Film, Building2, CreditCard, Copy, Headphones
 } from 'lucide-react';
-import { AdminSupportTickets } from '@/components/admin/AdminSupportTickets';
+import { AdminSupportTickets } from '@/components/admin/AdminSupportTickets';import { AdminContentSlides } from '@/components/admin/AdminContentSlides';
+
 import { AdminCompanies } from '@/components/admin/AdminCompanies';
 import { HideableBalanceLight } from '@/components/ui/hideable-balance';
 import { toast } from 'sonner';
@@ -851,6 +852,7 @@ export function AdminPanel() {
                   {subTab === 'finances' && 'Finances'}
                   {subTab === 'operators' && 'Opérateurs Mobile Money'}
                   {subTab === 'payment-system' && 'Système de Paiement'}
+                  {subTab === 'content' && 'Contenus & Publicités'}
                   {subTab === 'settings' && 'Paramètres'}
                 </h2>
               </div>
@@ -895,6 +897,7 @@ export function AdminPanel() {
               {subTab === 'finances' && <AdminFinances stats={stats} />}
               {subTab === 'operators' && <AdminOperatorsSection />}
               {subTab === 'payment-system' && <AdminPaymentSystem />}
+              {subTab === 'content' && <AdminContentSlides />}
               {subTab === 'settings' && <AdminSettingsContent />}
               </section>
             </div>
@@ -2672,6 +2675,13 @@ function AdminPlusMenu({ depositsCount, withdrawalsCount, onSelect }: {
       color: '#FF5722',
     },
     {
+      id: 'content',
+      icon: ImageIcon,
+      label: 'Contenus & Publicités',
+      description: 'Carrousels de l\'accueil et du paiement, publicités du suivi',
+      color: '#7C4DFF',
+    },
+    {
       id: 'support',
       icon: Headphones,
       label: 'Support Clients',
@@ -2766,8 +2776,13 @@ function AdminPlusMenu({ depositsCount, withdrawalsCount, onSelect }: {
 function AdminPaymentSystem() {
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
-  const [provider, setProvider] = useState<'MIXX_USSD' | 'PAYDUNYA'>('MIXX_USSD');
+  const [provider, setProvider] = useState<'MIXX_USSD' | 'PAYDUNYA' | 'CHARIOW'>('MIXX_USSD');
   const [paydunyaConfigured, setPaydunyaConfigured] = useState(false);
+  // ÉVOL-001 — configuration Chariow (clé API, secret Pulse, produit, paliers)
+  const [chariowConfigured, setChariowConfigured] = useState(false);
+  const [chariowForm, setChariowForm] = useState({ apiKey: '', pulseSecret: '', productId: '' });
+  const [hasChariowKeys, setHasChariowKeys] = useState({ apiKey: false, pulseSecret: false });
+  const [chariowVariants, setChariowVariants] = useState<{ amount: string; variantId: string; label: string }[]>([]);
   const [form, setForm] = useState({
     mode: 'test',
     storeName: 'Socline',
@@ -2786,6 +2801,25 @@ function AdminPaymentSystem() {
       if (data.success) {
         setProvider(data.provider);
         setPaydunyaConfigured(data.paydunyaConfigured);
+        if (typeof data.chariowConfigured === 'boolean') setChariowConfigured(data.chariowConfigured);
+        if (data.chariow) {
+          setChariowForm({
+            apiKey: data.chariow.apiKey || '',
+            pulseSecret: data.chariow.pulseSecret || '',
+            productId: data.chariow.productId || '',
+          });
+          setHasChariowKeys({
+            apiKey: Boolean(data.chariow.hasApiKey),
+            pulseSecret: Boolean(data.chariow.hasPulseSecret),
+          });
+          setChariowVariants(
+            (data.chariow.variants || []).map((v: any) => ({
+              amount: String(v.amount ?? ''),
+              variantId: String(v.variantId ?? ''),
+              label: String(v.label ?? ''),
+            }))
+          );
+        }
         setForm({
           mode: data.paydunya.mode,
           storeName: data.paydunya.storeName || 'Socline',
@@ -2824,6 +2858,16 @@ function AdminPaymentSystem() {
             masterKey: form.masterKey,
             privateKey: form.privateKey,
             token: form.token,
+          },
+          // ÉVOL-001 — Chariow : les champs masqués non modifiés ne sont pas
+          // renvoyés (la clé en base est conservée côté serveur).
+          chariow: {
+            apiKey: chariowForm.apiKey.includes('••••') ? undefined : chariowForm.apiKey,
+            pulseSecret: chariowForm.pulseSecret.includes('••••') ? undefined : chariowForm.pulseSecret,
+            productId: chariowForm.productId,
+            variants: chariowVariants
+              .filter((v) => v.amount && v.variantId)
+              .map((v) => ({ amount: parseInt(v.amount) || 0, variantId: v.variantId, label: v.label || undefined })),
           },
         }),
       });
@@ -2867,6 +2911,14 @@ function AdminPaymentSystem() {
       icon: CreditCard,
       color: '#E65100',
       ready: paydunyaConfigured,
+    },
+    {
+      id: 'CHARIOW' as const,
+      name: 'Chariow (nouveau)',
+      description: 'Le client paie sur la page Chariow. Confirmation serveur par webhook signé (Pulse) — paliers de dépôt prédéfinis.',
+      icon: CreditCard,
+      color: '#7C4DFF',
+      ready: chariowConfigured,
     },
   ];
 
@@ -3041,6 +3093,139 @@ function AdminPaymentSystem() {
                   </div>
                 </div>
               </div>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Configuration Chariow (ÉVOL-001 — affichée si Chariow sélectionné) */}
+      {provider === 'CHARIOW' && (
+        <Card className="border border-line shadow-none py-0 gap-0">
+          <CardContent className="p-4 space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="font-medium text-ink flex items-center gap-2">
+                <CreditCard className="w-5 h-5 text-brand-ink" />
+                Configuration Chariow
+              </h3>
+              <Badge
+                className={
+                  chariowConfigured
+                    ? 'bg-success/10 text-success border-success/30'
+                    : 'bg-red-50 text-red-700 border-red-200'
+                }
+              >
+                {chariowConfigured ? 'Configuré' : 'Incomplet'}
+              </Badge>
+            </div>
+
+            <div className="bg-brand-wash border border-line rounded-lg p-3 space-y-2">
+              <p className="text-xs font-semibold text-brand-ink">Comment configurer Chariow (5 étapes)</p>
+              <ol className="text-xs text-brand-ink list-decimal list-inside space-y-1">
+                <li>Créez un compte sur <b>chariow.com</b> puis un <b>produit</b> « Rechargement portefeuille Socline » (type : paiement unique).</li>
+                <li>Créez une <b>clé API</b> (app.chariow.com → Settings → API Keys) : elle commence par <code>sk_</code>. Collez-la ci-dessous.</li>
+                <li>Dans le produit, créez des <b>variantes de prix</b> (ex. 1 000 / 2 000 / 5 000 / 10 000 XOF) et reportez leurs identifiants dans les « Paliers de dépôt » ci-dessous. <b>L&apos;API Chariow ne permet pas un montant libre</b> : le client choisit parmi ces paliers.</li>
+                <li>Dans <b>Automations → Pulses → Add Pulse</b>, collez l&apos;URL webhook ci-dessous, abonnez l&apos;événement <code>successful.sale</code>, puis copiez le <b>secret de signature</b> (<code>whsec_…</code>, onglet Overview) dans le champ « Secret Pulse ».</li>
+                <li>Enregistrez, puis testez un dépôt d&apos;un palier avec un vrai compte.</li>
+              </ol>
+              <div className="flex items-center gap-2">
+                <code className="flex-1 min-w-0 text-xs text-brand-ink bg-white border border-line rounded px-2 py-1.5 break-all">
+                  https://socline.oquitogo.com/api/payment/chariow/webhook
+                </code>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const url = 'https://socline.oquitogo.com/api/payment/chariow/webhook';
+                    navigator.clipboard?.writeText(url).then(
+                      () => toast.success('URL webhook copiée'),
+                      () => toast.error('Copie impossible — copiez l\'URL manuellement')
+                    );
+                  }}
+                  className="flex-shrink-0 flex items-center gap-1 text-xs font-medium text-white bg-brand-ink-strong hover:bg-brand-ink-strong rounded px-2.5 py-1.5"
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                  Copier
+                </button>
+              </div>
+              <p className="text-[11px] text-brand-ink">
+                ⚠️ Limitations vérifiées sur la documentation officielle Chariow : pas d&apos;API de <b>reversement</b>
+                (les retraits laveurs/stations restent traités par l&apos;admin) et pas de mode test public — validez chaque
+                palier avec un petit montant réel. La confirmation passe par le webhook signé (HMAC-SHA256) ; un sondage
+                de statut sert de filet de sécurité au retour du client.
+              </p>
+            </div>
+
+            <div className="space-y-2">
+              <Label>Clé API Chariow (sk_…)</Label>
+              <Input
+                value={chariowForm.apiKey}
+                onChange={(e) => setChariowForm((prev) => ({ ...prev, apiKey: e.target.value }))}
+                placeholder={hasChariowKeys.apiKey ? '•••••••• (enregistrée — laisser tel quel pour conserver)' : 'sk_live_… ou sk_test_…'}
+              />
+            </div>
+
+            <div className="space-y-2">
+              <Label>Secret de signature du webhook (whsec_…)</Label>
+              <Input
+                value={chariowForm.pulseSecret}
+                onChange={(e) => setChariowForm((prev) => ({ ...prev, pulseSecret: e.target.value }))}
+                placeholder={hasChariowKeys.pulseSecret ? '•••••••• (enregistré — laisser tel quel pour conserver)' : 'whsec_… (Automations → Pulses → Overview)'}
+              />
+            </div>
+
+            <div className="space-y-2">
+              <Label>Identifiant du produit « Rechargement » (product_id)</Label>
+              <Input
+                value={chariowForm.productId}
+                onChange={(e) => setChariowForm((prev) => ({ ...prev, productId: e.target.value }))}
+                placeholder="prd_…"
+              />
+            </div>
+
+            <div className="space-y-2">
+              <Label>Paliers de dépôt (variantes de prix Chariow)</Label>
+              {chariowVariants.length === 0 && (
+                <p className="text-xs text-soft">Aucun palier — ajoutez au moins un palier pour permettre les rechargements.</p>
+              )}
+              <div className="space-y-2">
+                {chariowVariants.map((v, i) => (
+                  <div key={i} className="flex gap-2 items-center">
+                    <Input
+                      type="number"
+                      value={v.amount}
+                      onChange={(e) => setChariowVariants((prev) => prev.map((r, j) => (j === i ? { ...r, amount: e.target.value } : r)))}
+                      placeholder="Montant (XOF)"
+                      className="w-32"
+                    />
+                    <Input
+                      value={v.variantId}
+                      onChange={(e) => setChariowVariants((prev) => prev.map((r, j) => (j === i ? { ...r, variantId: e.target.value } : r)))}
+                      placeholder="ID variante (ex. prc_…)"
+                      className="flex-1"
+                    />
+                    <Input
+                      value={v.label}
+                      onChange={(e) => setChariowVariants((prev) => prev.map((r, j) => (j === i ? { ...r, label: e.target.value } : r)))}
+                      placeholder="Libellé (facultatif)"
+                      className="w-36"
+                    />
+                    <button
+                      type="button"
+                      aria-label="Retirer ce palier"
+                      onClick={() => setChariowVariants((prev) => prev.filter((_, j) => j !== i))}
+                      className="p-2 text-red-500 hover:bg-red-50 rounded-full"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+              <Button
+                variant="outline"
+                className="w-full"
+                onClick={() => setChariowVariants((prev) => [...prev, { amount: '', variantId: '', label: '' }])}
+              >
+                <Plus className="w-4 h-4 mr-1" /> Ajouter un palier
+              </Button>
             </div>
           </CardContent>
         </Card>

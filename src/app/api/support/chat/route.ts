@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/lib/db';
 import { getSessionFromRequest } from '@/lib/auth';
 import ZAI from 'z-ai-web-dev-sdk';
+import { ensureZaiConfigFile } from '@/lib/zai-config';
 import {
   buildKnowledgeBase,
   buildSystemPrompt,
@@ -154,13 +155,16 @@ export async function POST(request: NextRequest) {
     // On renvoie désormais un diagnostic actionnable au lieu d'une erreur brute.
     let zai: Awaited<ReturnType<typeof ZAI.create>>;
     try {
+      // BUG-008 : génère .z-ai-config depuis ZAI_BASE_URL/ZAI_API_KEY si le
+      // fichier manque (déploiement VPS sans fichier manuel).
+      ensureZaiConfigFile();
       zai = await ZAI.create();
     } catch (configError) {
       console.error('[Soco] SDK IA non configuré sur ce serveur :', configError);
       return NextResponse.json(
         {
           error:
-            "L'assistant Soco n'est pas configuré sur ce serveur (fichier .z-ai-config absent du VPS). L'équipe technique doit l'installer (baseUrl + apiKey) puis redémarrer l'application. En attendant, appelez le +228 71 99 81 55.",
+            "L'assistant Soco n'est pas configuré sur ce serveur. Ajoutez ZAI_BASE_URL et ZAI_API_KEY dans le .env (ou déposez un fichier .z-ai-config) puis redémarrez l'application. En attendant, appelez le +228 71 99 81 55.",
           notConfigured: true,
         },
         { status: 503 }

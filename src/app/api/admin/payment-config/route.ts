@@ -10,6 +10,7 @@ import {
   type PaymentProvider,
   type PaydunyaMode,
 } from '@/lib/payment-settings';
+import { getChariowConfig } from '@/lib/chariow';
 
 // GET — renvoie la config complète (clés masquées pour l'affichage admin)
 export async function GET(request: NextRequest) {
@@ -19,11 +20,21 @@ export async function GET(request: NextRequest) {
   try {
     const config = await getPaymentConfig();
 
+    // ÉVOL-001 — configuration Chariow pour le panneau admin (clés masquées).
+    const chariow = await getChariowConfig().catch(() => null);
     return NextResponse.json({
       success: true,
       provider: config.provider,
       paydunyaConfigured: config.paydunyaConfigured,
       chariowConfigured: config.chariowConfigured,
+      chariow: {
+        apiKey: maskSecret(chariow?.apiKey || ''),
+        pulseSecret: maskSecret(chariow?.pulseSecret || ''),
+        hasApiKey: Boolean(chariow?.apiKey),
+        hasPulseSecret: Boolean(chariow?.pulseSecret),
+        productId: chariow?.productId || '',
+        variants: chariow?.variants || [],
+      },
       paydunya: {
         mode: config.paydunya.mode,
         storeName: config.paydunya.storeName,
