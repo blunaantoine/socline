@@ -546,7 +546,7 @@ export async function PATCH(
         if (cancellationFinancials.refundAmount > 0) {
           await notify({
             userId: order.clientId,
-            title: 'Remboursement demandé 💰',
+            title: 'Remboursement demandé',
             message: `Votre remboursement de ${Math.round(cancellationFinancials.refundAmount).toLocaleString('fr-FR')} XOF (commande ${order.orderNumber}) a été enregistré. Il sera crédité sur votre portefeuille après validation par l'administration SOCLINE.`,
             type: 'payment',
             data: { orderId: order.id, refund: cancellationFinancials.refundAmount, refundStatus: 'PENDING' },
@@ -560,7 +560,7 @@ export async function PATCH(
             admins.map((a) =>
               notify({
                 userId: a.id,
-                title: 'Remboursement à valider 🕐',
+                title: 'Remboursement à valider',
                 message: `Commande ${order.orderNumber} annulée — remboursement de ${Math.round(cancellationFinancials.refundAmount).toLocaleString('fr-FR')} XOF demandé par ${order.client?.name || 'un client'}.`,
                 type: 'order',
                 data: { orderId: order.id, refund: cancellationFinancials.refundAmount, toValidate: true },
@@ -571,7 +571,7 @@ export async function PATCH(
         if (cancellationFinancials.washerCompensation > 0 && order.washer?.userId) {
           await notify({
             userId: order.washer.userId,
-            title: 'Compensation de déplacement 🚗',
+            title: 'Compensation de déplacement',
             message: `${Math.round(cancellationFinancials.washerCompensation).toLocaleString('fr-FR')} XOF crédités sur vos gains (déplacement de la commande ${order.orderNumber} annulée).`,
             type: 'payment',
             data: { orderId: order.id, compensation: cancellationFinancials.washerCompensation },

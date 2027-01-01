@@ -356,7 +356,7 @@ export function WalletScreen({ onBack }: { onBack?: () => void }) {
         if (!tx) return;
 
         if (tx.status === 'COMPLETED') {
-          toast.success(`Rechargement de ${deposit.amount.toLocaleString('fr-FR')} F validé ✅`);
+          toast.success(`Rechargement de ${deposit.amount.toLocaleString('fr-FR')} F validé`);
           setShowDeposit(false);
           resetDeposit();
           fetchWallet(true);
@@ -398,7 +398,7 @@ export function WalletScreen({ onBack }: { onBack?: () => void }) {
           const data = await res.json();
 
           if (data?.status === 'COMPLETED') {
-            toast.success(`Rechargement de ${tx.amount.toLocaleString('fr-FR')} F confirmé ✅`);
+            toast.success(`Rechargement de ${tx.amount.toLocaleString('fr-FR')} F confirmé`);
             fetchWallet(true);
             return;
           }
@@ -440,7 +440,7 @@ export function WalletScreen({ onBack }: { onBack?: () => void }) {
         const res = await fetch(`/api/payment/chariow/status?transactionId=${txId}`);
         const data = await res.json().catch(() => null);
         if (data?.success && data.status === 'COMPLETED') {
-          toast.success('Rechargement confirmé ✅');
+          toast.success('Rechargement confirmé');
           window.location.reload();
           return;
         }

@@ -195,7 +195,7 @@ export function AdminNotificationCenter() {
               </div>
               <div className="min-w-0">
                 <p className="font-medium text-ink text-sm">
-                  Notifications temps réel actives ✅
+                  Notifications temps réel actives
                 </p>
                 <p className="text-xs text-soft">
                   Retraits, dépôts et demandes — instantanés + SMS

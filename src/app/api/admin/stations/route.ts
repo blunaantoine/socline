@@ -118,7 +118,7 @@ export async function PATCH(request: NextRequest) {
         await notify({
           userId: washer.userId,
           type: 'system',
-          title: verified ? 'Station validée ✅' : 'Station non validée ❌',
+          title: verified ? 'Station validée' : 'Station non validée',
           message: verified
             ? `Votre station « ${station.name} » est validée par SOCLINE. Vous avez désormais accès à votre espace et votre station est proposée aux clients.`
             : `Votre station « ${station.name} » n'a pas été validée par l'administration. Contactez le support SOCLINE pour plus d'informations.`,

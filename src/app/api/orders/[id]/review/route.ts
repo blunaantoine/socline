@@ -108,8 +108,8 @@ export async function POST(
     if (order.washer?.userId) {
       await notify({
         userId: order.washer.userId,
-        title: `Nouvel avis ${'⭐'.repeat(ratingValue)}`,
-        message: `${order.client?.name || 'Le client'} a noté « ${order.service?.name || 'votre prestation'} » ${ratingValue}/5${comment ? ` — « ${String(comment).slice(0, 80)} »` : ''}${favorited ? ' et vous a ajouté en favori ❤️' : ''}.`,
+        title: `Nouvel avis : ${ratingValue}/5`,
+        message: `${order.client?.name || 'Le client'} a noté « ${order.service?.name || 'votre prestation'} » ${ratingValue}/5${comment ? ` — « ${String(comment).slice(0, 80)} »` : ''}${favorited ? ' et vous a ajouté en favori' : ''}.`,
         type: 'review',
         data: { orderId: order.id, orderNumber: order.orderNumber, rating: ratingValue },
       });

@@ -274,10 +274,10 @@ export async function PATCH(request: NextRequest) {
         await notify({
           userId: washer.userId,
           type: 'payment',
-          title: 'Commission recouvrée 💰',
+          title: 'Commission recouvrée',
           message: remaining > 0
             ? `${fmt(result.settled)} XOF de commission ont été prélevés par l'administration (${result.fromWallet > 0 ? 'portefeuille' : 'gains'}). Reste dû : ${fmt(remaining)} XOF.`
-            : `${fmt(result.settled)} XOF de commission ont été prélevés par l'administration (${result.fromWallet > 0 ? 'portefeuille' : 'gains'}). Votre dette est soldée ✅`,
+            : `${fmt(result.settled)} XOF de commission ont été prélevés par l'administration (${result.fromWallet > 0 ? 'portefeuille' : 'gains'}). Votre dette est soldée`,
           data: { recovered: result.settled, remaining },
         });
       } catch (error) {
@@ -291,7 +291,7 @@ export async function PATCH(request: NextRequest) {
         message:
           remaining > 0
             ? `${fmt(result.settled)} XOF recouvrés. Reste dû : ${fmt(remaining)} XOF.`
-            : `Commission entièrement recouvrée (${fmt(result.settled)} XOF) ✅`,
+            : `Commission entièrement recouvrée (${fmt(result.settled)} XOF)`,
       });
     }
 
@@ -326,7 +326,7 @@ export async function PATCH(request: NextRequest) {
         await notify({
           userId: washer.userId,
           type: 'system',
-          title: 'Compte laveur validé ✅',
+          title: 'Compte laveur validé',
           message: 'Félicitations ! Votre compte partenaire SOCLINE est validé. Vous avez désormais accès à votre espace laveur : passez « En ligne » pour recevoir des prestations.',
           data: { kind: 'WASHER_APPROVED', washerId: washer.id },
         });
@@ -334,7 +334,7 @@ export async function PATCH(request: NextRequest) {
         await notify({
           userId: washer.userId,
           type: 'system',
-          title: action === 'suspend' ? 'Compte laveur suspendu ⛔' : 'Candidature non validée ❌',
+          title: action === 'suspend' ? 'Compte laveur suspendu' : 'Candidature non validée',
           message: action === 'suspend'
             ? 'Votre compte laveur a été suspendu par l\'administration. Contactez le support SOCLINE pour plus d\'informations.'
             : 'Votre candidature partenaire n\'a pas été validée par l\'administration. Contactez le support SOCLINE pour plus d\'informations.',

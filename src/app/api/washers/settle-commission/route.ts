@@ -84,7 +84,7 @@ export async function POST(request: NextRequest) {
       await notify({
         userId: auth.user!.id,
         type: 'payment',
-        title: 'Commission réglée ✅',
+        title: 'Commission réglée',
         message: result.remainingDebt > 0
           ? `${fmt(result.settled)} XOF prélevés de vos ${sourceLabel === 'gains' ? 'gains' : 'gains/portefeuille'}. Il reste ${fmt(result.remainingDebt)} XOF de commission à régler.`
           : `${fmt(result.settled)} XOF réglés via ${sourceLabel}. Votre commission est entièrement réglée — vous pouvez retirer vos gains.`,
@@ -100,8 +100,8 @@ export async function POST(request: NextRequest) {
         await notify({
           userId: admin.id,
           type: 'payment',
-          title: 'Commission espèces récupérée 💰',
-          message: `${washer.user?.name ?? 'Un laveur'} a réglé ${fmt(result.settled)} XOF de commission${result.remainingDebt > 0 ? ` (reste dû : ${fmt(result.remainingDebt)} XOF)` : ' — dette soldée ✅'}.`,
+          title: 'Commission espèces récupérée',
+          message: `${washer.user?.name ?? 'Un laveur'} a réglé ${fmt(result.settled)} XOF de commission${result.remainingDebt > 0 ? ` (reste dû : ${fmt(result.remainingDebt)} XOF)` : ' — dette soldée'}.`,
           data: { washerId: washer.id, settled: result.settled, remaining: result.remainingDebt },
         });
       }
@@ -118,7 +118,7 @@ export async function POST(request: NextRequest) {
       message:
         result.remainingDebt > 0
           ? `${fmt(result.settled)} XOF réglés. Il reste ${fmt(result.remainingDebt)} XOF de commission à payer.`
-          : `Commission entièrement réglée (${fmt(result.settled)} XOF) ✅`,
+          : `Commission entièrement réglée (${fmt(result.settled)} XOF)`,
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : '';

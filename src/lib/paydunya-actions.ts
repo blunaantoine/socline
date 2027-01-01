@@ -118,7 +118,7 @@ async function notifyOutcome(params: {
       await notify({
         userId,
         type: 'payment',
-        title: 'Rechargement confirmé ✅',
+        title: 'Rechargement confirmé',
         message: `Votre paiement PayDunya a été confirmé. Nouveau solde : ${fmt(balance ?? amount)} XOF.`,
         sms: phone
           ? {
@@ -131,7 +131,7 @@ async function notifyOutcome(params: {
       await notify({
         userId,
         type: 'payment',
-        title: 'Paiement PayDunya non abouti ❌',
+        title: 'Paiement PayDunya non abouti',
         message: `Votre rechargement de ${fmt(amount)} XOF n'a pas été confirmé${detail ? ` (${detail})` : ''}. Vous pouvez réessayer ou contacter le support.`,
         sms: phone
           ? {

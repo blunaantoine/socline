@@ -101,7 +101,7 @@ export async function PATCH(request: NextRequest) {
       if (action === 'approve') {
         await notify({
           userId: refund.clientId,
-          title: 'Remboursement validé 💰',
+          title: 'Remboursement validé',
           message: `Votre remboursement de ${amountLabel} a été validé et crédité sur votre portefeuille (commande ${order?.orderNumber ?? refund.orderId}).`,
           type: 'payment',
           data: { orderId: refund.orderId, refund: refund.amount },
@@ -109,7 +109,7 @@ export async function PATCH(request: NextRequest) {
       } else {
         await notify({
           userId: refund.clientId,
-          title: 'Demande de remboursement non validée ❌',
+          title: 'Demande de remboursement non validée',
           message: `Votre demande de remboursement (${amountLabel}, commande ${order?.orderNumber ?? refund.orderId}) n'a pas été validée par SOCLINE. Contactez le support pour toute question.`,
           type: 'order',
           data: { orderId: refund.orderId, refundRejected: true },

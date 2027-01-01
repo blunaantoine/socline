@@ -16,10 +16,10 @@ let failed = 0;
 function check(label: string, ok: boolean, extra?: string) {
   if (ok) {
     passed++;
-    console.log(`  ✅ ${label}${extra ? ` — ${extra}` : ''}`);
+    console.log(`  [OK] ${label}${extra ? ` — ${extra}` : ''}`);
   } else {
     failed++;
-    console.log(`  ❌ ${label}${extra ? ` — ${extra}` : ''}`);
+    console.log(`  [ÉCHEC] ${label}${extra ? ` — ${extra}` : ''}`);
   }
 }
 
@@ -151,7 +151,7 @@ async function main() {
   check(
     'Notification admin « Remboursement à valider » créée',
     (await db.notification.count({
-      where: { title: 'Remboursement à valider 🕐', data: { contains: order1.id } },
+      where: { title: 'Remboursement à valider', data: { contains: order1.id } },
     })) >= 1
   );
 
@@ -285,9 +285,9 @@ async function main() {
   // -------------------------------------------------------------------
   console.log('\n============================================');
   if (failed === 0) {
-    console.log(`🎉 TOUS LES TESTS PASSENT (${passed})`);
+    console.log(` TOUS LES TESTS PASSENT (${passed})`);
   } else {
-    console.log(`❌ ${failed} échec(s) sur ${passed + failed}`);
+    console.log(` ${failed} échec(s) sur ${passed + failed}`);
     process.exitCode = 1;
   }
 }

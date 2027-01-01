@@ -1175,7 +1175,7 @@ export function ClientOrderFlow({
                         : 'border-line bg-surface'
                     }`}
                   >
-                    <p className="text-body font-semibold text-ink">🚗 J&apos;y vais moi-même</p>
+                    <p className="text-body font-semibold text-ink">J&apos;y vais moi-même</p>
                     <p className="text-detail text-soft">Vous conduisez votre véhicule à la station.</p>
                   </button>
                   <button
@@ -1187,20 +1187,20 @@ export function ClientOrderFlow({
                         : 'border-line bg-surface'
                     }`}
                   >
-                    <p className="text-body font-semibold text-ink">🧑‍✈️ Récupération + convoyage</p>
+                    <p className="text-body font-semibold text-ink">Récupération + convoyage</p>
                     <p className="text-detail text-soft">Un chauffeur vient chercher votre véhicule.</p>
                   </button>
                 </div>
                 {deliveryMode === 'PICKUP' && (
                   <div className="mt-3 space-y-2 text-detail text-[#6B6B6B] bg-[#FFF8F0] border border-[#FF9800]/40 rounded-card p-3">
                     <p>
-                      💰 <b>Frais supplémentaires :</b>{' '}
+                      <b>Frais supplémentaires :</b>{' '}
                       {pickupFeeInfo && pickupFeeInfo > 0
                         ? `${pickupFeeInfo.toLocaleString('fr-FR')} XOF — ajoutés au total de la commande.`
                         : 'offerts pour cette station (0 XOF).'}
                     </p>
                     <p>
-                      🛡️ <b>Responsabilité du véhicule :</b> la prise en charge est sécurisée — chauffeur
+                      <b>Responsabilité du véhicule :</b> la prise en charge est sécurisée — chauffeur
                       identifié, photos de l&apos;état du véhicule avant départ, état des lieux contradictoire,
                       confirmation de remise des clés et suivi du déplacement horodaté dans l&apos;application.
                       En cas de dommage constaté, contactez le support avec l&apos;historique de la prestation.

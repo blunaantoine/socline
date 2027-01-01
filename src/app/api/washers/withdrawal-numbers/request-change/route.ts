@@ -53,7 +53,7 @@ export async function POST(request: NextRequest) {
       await notify({
         userId: admin.id,
         type: 'system',
-        title: 'Demande de modification — numéros de retrait 🔧',
+        title: 'Demande de modification — numéros de retrait',
         message: `${washer.user.name} (${washer.user.phone ?? '—'}) demande : « ${message.slice(0, 300)} ». Numéros actuels : ${currentList}.`,
         data: {
           washerId: washer.id,

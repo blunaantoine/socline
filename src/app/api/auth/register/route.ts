@@ -27,7 +27,7 @@ async function notifyAdminsOfWasherCandidacy(params: {
     for (const admin of admins) {
       await notify({
         userId: admin.id,
-        title: 'Nouvelle candidature partenaire 🧑‍🔧',
+        title: 'Nouvelle candidature partenaire',
         message: `${params.candidateName} (${params.candidatePhone}) s'est inscrit comme ${kindLabel}. Validation requise dans « Laveurs » → « En attente de vérification ».`,
         type: 'system',
         data: { kind: 'WASHER_CANDIDACY', washerType: params.washerType },

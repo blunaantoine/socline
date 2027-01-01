@@ -15,8 +15,8 @@ import { db } from './src/lib/db';
 const BASE = 'http://localhost:3000';
 let failures = 0;
 function check(name: string, cond: boolean, extra?: string) {
-  if (cond) console.log(`  ✅ ${name}${extra ? ` — ${extra}` : ''}`);
-  else { failures++; console.log(`  ❌ ${name}${extra ? ` — ${extra}` : ''}`); }
+  if (cond) console.log(`  [OK] ${name}${extra ? ` — ${extra}` : ''}`);
+  else { failures++; console.log(`  [ÉCHEC] ${name}${extra ? ` — ${extra}` : ''}`); }
 }
 function cookieFrom(res: any): string {
   const list = typeof res.headers.getSetCookie === 'function' ? res.headers.getSetCookie() : [res.headers.get('set-cookie') ?? ''];
@@ -88,6 +88,9 @@ async function main() {
 
   const clientUser = (await db.user.findUnique({ where: { phone: '90123456' } }))!;
   await clearChariowSettings();
+  // Isolation : purge des ANCIENNES intentions de dépôt Chariow en attente
+  // (des exécutions précédentes) pour un rapprochement déterministe.
+  await db.walletTransaction.deleteMany({ where: { provider: 'CHARIOW', status: 'PENDING' } });
 
   // ---------------------------------------------------------------------
   console.log('— EVOL-007 : gardes de configuration');
@@ -255,7 +258,7 @@ async function main() {
   // Nettoyage : réglages Chariow supprimés (l'admin configurera ses vraies
   // clés en production) — les transactions de test restent tracées.
   await clearChariowSettings();
-  console.log('\n' + (failures === 0 ? '🎉 TOUS LES TESTS PASSENT' : `💥 ${failures} échec(s)`));
+  console.log('\n' + (failures === 0 ? ' TOUS LES TESTS PASSENT' : ` ${failures} échec(s)`));
   process.exit(failures === 0 ? 0 : 1);
 }
 

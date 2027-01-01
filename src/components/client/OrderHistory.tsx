@@ -221,11 +221,11 @@ function OrderCard({ order, onViewDetails }: { order: Order; onViewDetails: () =
           <div className="text-right flex-shrink-0">
             {order.isCompanyOrder ? (
               <div className="text-xs font-bold text-[#1B5E20] bg-[#E8F5E9] rounded-full px-2 py-0.5">
-                🏢 Entreprise
+                Entreprise
               </div>
             ) : order.isSubscriptionOrder ? (
               <div className="text-xs font-bold text-purple-700 bg-purple-100 rounded-full px-2 py-0.5">
-                👑 Abonnement
+                Abonnement
               </div>
             ) : (
               <div className="font-bold text-[#C2410C]">
@@ -386,11 +386,11 @@ export function OrderDetails({ order, onClose }: { order: Order; onClose: () => 
             <div className="text-right">
               {order.isCompanyOrder ? (
                 <div className="text-sm font-bold text-[#1B5E20] bg-[#E8F5E9] rounded-full px-2.5 py-0.5">
-                  🏢 {order.company?.name || 'Entreprise'}
+                  {order.company?.name || 'Entreprise'}
                 </div>
               ) : order.isSubscriptionOrder ? (
                 <div className="text-sm font-bold text-purple-700 bg-purple-100 rounded-full px-2.5 py-0.5">
-                  👑 Abonnement
+                  Abonnement
                 </div>
               ) : (
                 <div className="font-bold text-[#C2410C] text-lg">
@@ -668,9 +668,9 @@ export function OrderDetails({ order, onClose }: { order: Order; onClose: () => 
           <div className="flex justify-between font-bold pt-2 border-t border-[#E0E0E0]">
             <span className="text-[#212121]">Total</span>
             {order.isCompanyOrder ? (
-              <span className="text-[#1B5E20]">🏢 Payé par {order.company?.name || 'Entreprise'}</span>
+              <span className="text-[#1B5E20]">Payé par {order.company?.name || 'Entreprise'}</span>
             ) : order.isSubscriptionOrder ? (
-              <span className="text-purple-700">👑 Séance abonnement</span>
+              <span className="text-purple-700">Séance abonnement</span>
             ) : (
               <span className="text-[#C2410C]">{formatPrice(order.totalPrice)}</span>
             )}

@@ -11,7 +11,7 @@ export async function GET(request: NextRequest) {
 
   try {
     // REAL notifications only — the old demo block that injected fake
-    // "Bienvenue sur Socline! 🎉" / "-20%" messages for every new user has
+    // "Bienvenue sur Socline!" / "-20%" messages for every new user has
     // been removed. Notifications are now created exclusively by the
     // centralized notify() service (real events: orders, payments,
     // withdrawals...).

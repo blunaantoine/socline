@@ -74,7 +74,7 @@ export async function enforceCommissionDeadlines(): Promise<void> {
         await notify({
           userId: order.clientId,
           type: 'order',
-          title: 'Recherche d\u2019un nouveau laveur 🔍',
+          title: 'Recherche d\u2019un nouveau laveur',
           message: `Le délai de votre laveur a expiré : la prestation ${order.orderNumber} a été remise en recherche. Un nouveau laveur vous sera attribué dans les meilleurs délais.`,
           data: { orderId: order.id, kind: 'REASSIGNMENT' },
         });
@@ -83,7 +83,7 @@ export async function enforceCommissionDeadlines(): Promise<void> {
       await notify({
         userId: washer.userId,
         type: 'payment',
-        title: 'Délai de régularisation expiré ⛔',
+        title: 'Délai de régularisation expiré',
         message: `Le délai pour régler votre commission espèces est expiré : ${affected.length} prestation(s) vous ont été retirées et remises en recherche. Régularisez depuis votre portefeuille pour pouvoir reprendre des prestations.`,
         data: { kind: 'COMMISSION_DEADLINE_EXPIRED', releasedOrders: affected.length },
       });
@@ -96,7 +96,7 @@ export async function enforceCommissionDeadlines(): Promise<void> {
         await notify({
           userId: admin.id,
           type: 'payment',
-          title: 'Prestations réattribuées (commission impayée) ⚠️',
+          title: 'Prestations réattribuées (commission impayée)',
           message: `${washer.user?.name ?? 'Un laveur'} n\u2019a pas réglé sa commission espèces dans le délai : ${affected.length} prestation(s) remise(s) en recherche.`,
           data: { kind: 'COMMISSION_DEADLINE_EXPIRED', washerId: washer.id },
         });

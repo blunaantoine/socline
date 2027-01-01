@@ -558,11 +558,11 @@ export function OrderTracking({ order, onBack }: OrderTrackingProps) {
               </div>
               {order.isCompanyOrder ? (
                 <span className="text-sm font-bold text-[#1B5E20] bg-[#E8F5E9] rounded-full px-3 py-1">
-                  🏢 {order.company?.name || 'Entreprise'}
+                  {order.company?.name || 'Entreprise'}
                 </span>
               ) : order.isSubscriptionOrder ? (
                 <span className="text-sm font-bold text-purple-700 bg-purple-100 rounded-full px-3 py-1">
-                  👑 Séance abonnement
+                  Séance abonnement
                 </span>
               ) : (
                 <span className="text-xl font-bold text-blue-600">
@@ -680,11 +680,11 @@ export function OrderTracking({ order, onBack }: OrderTrackingProps) {
             </div>
             <p className="text-sm text-blue-700 mt-1">{order.station.address}</p>
             {order.station.phone && (
-              <p className="text-sm text-blue-700">☎ {order.station.phone}</p>
+              <p className="text-sm text-blue-700">{order.station.phone}</p>
             )}
             {order.deliveryMode === 'PICKUP' ? (
               <p className="text-sm text-blue-700 mt-1">
-                🧑‍✈️ Récupération à votre adresse
+                Récupération à votre adresse
                 {order.pickupFee ? ` — convoyage ${order.pickupFee.toLocaleString('fr-FR')} XOF` : ' — convoyage offert'}
               </p>
             ) : stationDirectionsUrl ? (
@@ -899,8 +899,8 @@ function OrderCompleted({ order, onBack, onGoHome }: { order: Order; onBack?: ()
       }
       toast.success(
         favorite
-          ? 'Merci ! Votre avis est enregistré et le laveur ajouté à vos favoris ❤️'
-          : 'Merci pour votre avis ⭐'
+          ? 'Merci ! Votre avis est enregistré et le laveur ajouté à vos favoris'
+          : 'Merci pour votre avis'
       );
       setSubmitted(true);
     } catch {
@@ -1001,11 +1001,11 @@ function OrderCompleted({ order, onBack, onGoHome }: { order: Order; onBack?: ()
                 </div>
                 {order.isCompanyOrder ? (
                   <div className="text-lg font-bold text-[#1B5E20]">
-                    🏢 {order.company?.name || 'Entreprise'}
+                    {order.company?.name || 'Entreprise'}
                   </div>
                 ) : order.isSubscriptionOrder ? (
                   <div className="text-lg font-bold text-purple-700">
-                    👑 Séance abonnement
+                    Séance abonnement
                   </div>
                 ) : (
                   <div className="text-xl font-bold text-[#C2410C]">
@@ -1013,7 +1013,7 @@ function OrderCompleted({ order, onBack, onGoHome }: { order: Order; onBack?: ()
                   </div>
                 )}
                 {order.payment?.method === 'CASH' && (
-                  <p className="text-xs text-[#E65100] mt-1">💵 Réglez ce montant au laveur.</p>
+                  <p className="text-xs text-[#E65100] mt-1">Réglez ce montant au laveur.</p>
                 )}
               </div>
             </CardContent>

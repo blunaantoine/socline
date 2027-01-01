@@ -1341,7 +1341,7 @@ function AdminOrders({ orders, statusFilter, setStatusFilter, searchQuery, setSe
                     )}
                     {order.review?.rating ? (
                       <div className="self-center text-xs text-soft">
-                        ⭐ {order.review.rating}/5
+                        {order.review.rating}/5
                         {order.review.comment ? <span className="block max-w-[160px] truncate">“{order.review.comment}”</span> : null}
                       </div>
                     ) : null}
@@ -2075,7 +2075,7 @@ function AdminWashers({ washers, isLoading, onRefresh, onVerify }: {
         toast.error(data?.error || 'Recouvrement impossible');
         return;
       }
-      toast.success(data.message || 'Commission recouvrée ✅');
+      toast.success(data.message || 'Commission recouvrée');
       onRefresh();
     } catch {
       toast.error('Erreur de connexion');
@@ -2204,7 +2204,7 @@ function AdminWashers({ washers, isLoading, onRefresh, onVerify }: {
                   <div className="mt-3 rounded-lg border-2 border-brand-ink bg-brand-wash p-3">
                     <div className="flex items-center justify-between">
                       <div>
-                        <p className="text-xs font-semibold text-brand-ink">💵 Commission espèces à recouvrer</p>
+                        <p className="text-xs font-semibold text-brand-ink">Commission espèces à recouvrer</p>
                         <p className="text-lg font-bold text-brand-ink">{(washer.cashDebt ?? 0).toLocaleString()} XOF</p>
                       </div>
                       <Button
@@ -2995,7 +2995,7 @@ function AdminPaymentSystem() {
       if (!data) return;
 
       if (data.success) {
-        toast.success('Configuration de paiement enregistrée ✅');
+        toast.success('Configuration de paiement enregistrée');
         await fetchConfig(true);
       } else {
         toast.error(data.error || 'Erreur lors de la sauvegarde');
@@ -3295,7 +3295,7 @@ function AdminPaymentSystem() {
                 </button>
               </div>
               <p className="text-[11px] text-brand-ink">
-                ⚠️ Faits vérifiés sur la documentation officielle Chariow (chariow.dev) : l&apos;API de checkout ne
+                Faits vérifiés sur la documentation officielle Chariow (chariow.dev) : l&apos;API de checkout ne
                 transmet <b>pas de montant libre</b> (produits « Prix libre » exclus) — le client paie donc sur la page
                 produit, et la confirmation officielle passe par le <b>webhook signé</b> (HMAC-SHA256) avec double
                 contrôle serveur de chaque vente. Le retour du navigateur n&apos;est jamais une preuve de paiement.

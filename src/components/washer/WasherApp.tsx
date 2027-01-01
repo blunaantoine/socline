@@ -154,7 +154,7 @@ function PhotoCaptureDialog({ open, type, order, onUploaded, onClose }: PhotoCap
         toast.error(data?.error || 'Échec de l\'envoi de la photo');
         return;
       }
-      toast.success(isBefore ? 'Photo avant lavage enregistrée 📸' : 'Photo après lavage enregistrée 📸');
+      toast.success(isBefore ? 'Photo avant lavage enregistrée' : 'Photo après lavage enregistrée');
       reset();
       onUploaded(data.order);
     } catch {
@@ -744,7 +744,7 @@ export function WasherApp() {
     return (
       <div className="flex-1 flex flex-col items-center justify-center bg-[#FAFAFA] min-h-screen px-6 text-center max-md:pt-[max(env(safe-area-inset-top),var(--safe-area-inset-top,0px))]">
         <img src="/android-chrome-192x192.png" alt="Socline" className="w-20 h-20 mb-4 object-contain" />
-        <h2 className="text-xl font-bold text-[#212121] mb-2">Demande en cours de validation ✅</h2>
+        <h2 className="text-xl font-bold text-[#212121] mb-2">Demande en cours de validation</h2>
         <p className="text-sm text-[#616161] mb-1">
           Bonjour {user?.name || ''}, votre inscription partenaire a bien été enregistrée.
         </p>
@@ -1073,7 +1073,7 @@ function WasherDashboard({ stats, isAvailable, isLoading, pendingOrders, onAccep
               </div>
             ) : (
               <p className="text-[11px] text-[#2E7D32] mt-2 font-medium">
-                🏆 Niveau maximum atteint — Bravo pour votre excellence !
+                Niveau maximum atteint — Bravo pour votre excellence !
               </p>
             )}
           </CardContent>
@@ -1181,7 +1181,7 @@ function WasherDashboard({ stats, isAvailable, isLoading, pendingOrders, onAccep
                         <p className="text-[10px] font-semibold text-purple-700 bg-purple-100 rounded-full px-2 py-0.5 mt-0.5">Séance abonnement</p>
                       )}
                       {order.isCompanyOrder && (
-                        <p className="text-[10px] font-semibold text-[#1B5E20] bg-[#E8F5E9] rounded-full px-2 py-0.5 mt-0.5">🏢 {order.company?.name || 'Entreprise'}</p>
+                        <p className="text-[10px] font-semibold text-[#1B5E20] bg-[#E8F5E9] rounded-full px-2 py-0.5 mt-0.5">{order.company?.name || 'Entreprise'}</p>
                       )}
                       <p className="text-xs text-[#757575]">{order.address?.substring(0, 20)}...</p>
                     </div>
@@ -1230,12 +1230,12 @@ function WasherDashboard({ stats, isAvailable, isLoading, pendingOrders, onAccep
                           <p className="font-bold text-xl">{orderDisplayAmount(order).toLocaleString()} XOF</p>
                           {order.isSubscriptionOrder && (
                             <span className="inline-block mt-0.5 bg-white/25 rounded-full px-2 py-0.5 text-[10px] font-semibold">
-                              👑 Séance abonnement
+                              Séance abonnement
                             </span>
                           )}
                           {order.isCompanyOrder && (
                             <span className="inline-block mt-0.5 bg-white/25 rounded-full px-2 py-0.5 text-[10px] font-semibold">
-                              🏢 {order.company?.name || 'Entreprise'}
+                              {order.company?.name || 'Entreprise'}
                             </span>
                           )}
                           <p className="text-sm opacity-80">{order.service?.duration || 30} min</p>
@@ -1392,7 +1392,7 @@ function ActiveOrderView({ order, onUpdateStatus, onBack, onOpenChat, acceptedOr
                         <p className="text-[10px] font-semibold text-purple-700 bg-purple-100 rounded-full px-2 py-0.5 mt-0.5">Séance abonnement</p>
                       )}
                       {o.isCompanyOrder && (
-                        <p className="text-[10px] font-semibold text-[#1B5E20] bg-[#E8F5E9] rounded-full px-2 py-0.5 mt-0.5">🏢 {o.company?.name || 'Entreprise'}</p>
+                        <p className="text-[10px] font-semibold text-[#1B5E20] bg-[#E8F5E9] rounded-full px-2 py-0.5 mt-0.5">{o.company?.name || 'Entreprise'}</p>
                       )}
                     </div>
                   </div>
@@ -1638,7 +1638,7 @@ function ActiveOrderView({ order, onUpdateStatus, onBack, onOpenChat, acceptedOr
             <Banknote className="w-6 h-6 text-[#F57C00] flex-shrink-0" />
             <div>
               <p className="text-sm font-semibold text-[#E65100]">
-                Paiement en espèces 💵 — {(order.payment.amount ?? order.totalPrice).toLocaleString()} XOF
+                Paiement en espèces — {(order.payment.amount ?? order.totalPrice).toLocaleString()} XOF
               </p>
               <p className="text-xs text-[#EF6C00]">Encaissez ce montant auprès du client à la fin du lavage.</p>
             </div>
@@ -1650,21 +1650,21 @@ function ActiveOrderView({ order, onUpdateStatus, onBack, onOpenChat, acceptedOr
               {order.isCompanyOrder ? (
                 <>
                   <p className="text-sm font-semibold text-[#1B5E20]">
-                    Voiture de service 🏢 — rien à encaisser
+                    Voiture de service — rien à encaisser
                   </p>
                   <p className="text-xs text-[#2E7D32]">Lavage payé par {order.company?.name || "l'entreprise du client"}. Votre part sera créditée à la fin du lavage.</p>
                 </>
               ) : order.isSubscriptionOrder ? (
                 <>
                   <p className="text-sm font-semibold text-[#1B5E20]">
-                    Séance abonnement 👑 — rien à encaisser
+                    Séance abonnement — rien à encaisser
                   </p>
                   <p className="text-xs text-[#2E7D32]">Votre part partenaire sera créditée à la fin du lavage.</p>
                 </>
               ) : (
                 <>
                   <p className="text-sm font-semibold text-[#1B5E20]">
-                    Déjà payé via portefeuille ✅
+                    Déjà payé via portefeuille
                   </p>
                   <p className="text-xs text-[#2E7D32]">Rien à encaisser auprès du client.</p>
                 </>
@@ -1720,7 +1720,7 @@ function ActiveOrderView({ order, onUpdateStatus, onBack, onOpenChat, acceptedOr
         {order.status === 'IN_PROGRESS' && order.isSubscriptionOrder && !order.subscriptionValidated && (
           <div className="bg-purple-50 border border-purple-200 rounded-lg p-3 mb-2">
             <p className="text-sm text-purple-800 font-medium">
-              👑 Séance abonnement — rien à encaisser
+              Séance abonnement — rien à encaisser
             </p>
             <p className="text-xs text-purple-600">
               La séance sera validée automatiquement à la fin du lavage et votre part partenaire créditée dans vos gains.
@@ -1805,7 +1805,7 @@ function WasherOrderHistory({ orders, onBack }: {
                       <p className="text-[10px] font-semibold text-purple-700 bg-purple-100 rounded-full px-2 py-0.5 mt-0.5">Séance abonnement</p>
                     )}
                     {order.isCompanyOrder && (
-                      <p className="text-[10px] font-semibold text-[#1B5E20] bg-[#E8F5E9] rounded-full px-2 py-0.5 mt-0.5">🏢 {order.company?.name || 'Entreprise'}</p>
+                      <p className="text-[10px] font-semibold text-[#1B5E20] bg-[#E8F5E9] rounded-full px-2 py-0.5 mt-0.5">{order.company?.name || 'Entreprise'}</p>
                     )}
                   </div>
                 </div>
@@ -1993,7 +1993,7 @@ function WasherEarnings({ stats, onBack, onRefreshBalance, onRefreshWallet, isRe
         toast.error(data?.error || 'Impossible de régler la commission');
         return;
       }
-      toast.success(data.message || 'Commission réglée ✅');
+      toast.success(data.message || 'Commission réglée');
       onRefreshWallet();
       onRefreshBalance();
     } catch {
@@ -2019,7 +2019,7 @@ function WasherEarnings({ stats, onBack, onRefreshBalance, onRefreshWallet, isRe
       });
       const data = await parseJsonResponse<any>(res);
       if (data?.success) {
-        toast.success('Numéro confirmé ✅ — vous pouvez maintenant retirer vers ce numéro.');
+        toast.success('Numéro confirmé — vous pouvez maintenant retirer vers ce numéro.');
         setNumbers((prev) => [...prev, data.number]);
         setNewNumber('');
         setShowAddNumber(false);
@@ -2172,7 +2172,7 @@ function WasherEarnings({ stats, onBack, onRefreshBalance, onRefreshWallet, isRe
                 </p>
                 {stats.commissionDueAt && (
                   <p className="text-xs font-semibold text-[#C2410C] mt-2">
-                    ⏳ Délai pour régulariser : {formatRemainingTime(stats.commissionDueAt) ?? '—'}.
+                    Délai pour régulariser : {formatRemainingTime(stats.commissionDueAt) ?? '—'}.
                     À l'expiration, vos prestations en attente seront remises en recherche et
                     attribuées à un autre laveur — et vous ne pouvez plus accepter de nouvelles
                     prestations tant que la commission n'est pas réglée.
@@ -2808,7 +2808,7 @@ function WasherProfileSection({ section, onBack, user }: {
                   Alertes instantanées dans l&apos;app (nouvelles commandes, paiements)
                 </p>
               </div>
-              <Badge className="bg-[#E8F5E9] text-[#2E7D32] border-0">Actives ✅</Badge>
+              <Badge className="bg-[#E8F5E9] text-[#2E7D32] border-0">Actives</Badge>
             </div>
             <div className="flex items-center justify-between">
               <div>
@@ -2817,7 +2817,7 @@ function WasherProfileSection({ section, onBack, user }: {
                   Automatiques pour les événements critiques (retraits, paiements)
                 </p>
               </div>
-              <Badge className="bg-[#E8F5E9] text-[#2E7D32] border-0">Actifs ✅</Badge>
+              <Badge className="bg-[#E8F5E9] text-[#2E7D32] border-0">Actifs</Badge>
             </div>
           </CardContent>
         </Card>

@@ -10,8 +10,8 @@ import { db } from './src/lib/db';
 const BASE = 'http://localhost:3000';
 let failures = 0;
 function check(name: string, cond: boolean, extra?: string) {
-  if (cond) console.log(`  ✅ ${name}${extra ? ` — ${extra}` : ''}`);
-  else { failures++; console.log(`  ❌ ${name}${extra ? ` — ${extra}` : ''}`); }
+  if (cond) console.log(`  [OK] ${name}${extra ? ` — ${extra}` : ''}`);
+  else { failures++; console.log(`  [ÉCHEC] ${name}${extra ? ` — ${extra}` : ''}`); }
 }
 function cookieFrom(res: any): string {
   const list = typeof res.headers.getSetCookie === 'function' ? res.headers.getSetCookie() : [res.headers.get('set-cookie') ?? ''];
@@ -80,21 +80,21 @@ async function main() {
     await db.setting.upsert({ where: { key: 'pickup_fee' }, update: { value: '500' }, create: { key: 'pickup_fee', value: '500', description: 'Frais de convoyage (test)' } });
     const r2 = await api('POST', '/api/orders', client, { serviceId: service.id, isHomeService: false, stationId: station.id, address: station.address, deliveryMode: 'PICKUP' });
     const oS = r2.data?.order;
-    if (!oS) console.log('  ⚠️ création station refusée :', r2.status, String(r2.data?.error).slice(0, 120));
+    if (!oS) console.log('  création station refusée :', r2.status, String(r2.data?.error).slice(0, 120));
     check('commande station créée en mode PICKUP', r2.status === 200 && oS?.stationId === station.id);
     check('station INCLUSE dans la réponse (BUG-005 : suivi affichable)', oS?.station?.name === station.name, String(oS?.station?.name));
     check('mode de remise enregistré', oS?.deliveryMode === 'PICKUP', String(oS?.deliveryMode));
     check('frais de convoyage ajoutés au total', Math.abs(oS?.totalPrice - (oS?.basePrice + 500)) < 0.01, `total=${oS?.totalPrice}`);
     const config = await api('GET', '/api/config/pickup-fee');
     check('frais de convoyage publics (communiqués avant validation)', config.data?.pickupFee === 500, `pickupFee=${config.data?.pickupFee}`);
-    if (!oS) { console.log('  ⏭️ suite du scénario station ignorée'); } else {
+    if (!oS) { console.log('  ⏭ suite du scénario station ignorée'); } else {
     const list = await api('GET', '/api/orders', client);
     const mine = (list.data?.orders || []).find((o: any) => o.id === oS.id);
     check('la liste client transporte AUSSI la station (restauration de session)', mine?.station?.id === station.id, mine?.station?.name ?? 'absent');
     await api('PATCH', '/api/orders', client, { orderId: oS.id, status: 'CANCELLED', cancelReason: 'Test' });
     }
   } else {
-    console.log('  ⏭️ station absente du seed — scénario station ignoré');
+    console.log('  ⏭ station absente du seed — scénario station ignoré');
   }
 
   // ---------- BUG-004 : mutations des forfaits protégées ----------
@@ -136,7 +136,7 @@ async function main() {
   r = await api('POST', '/api/payment/chariow/create', client, { amount: 5000 });
   check('non configuré → 503 clair (pas de crash)', r.status === 503 || r.status === 400, `HTTP ${r.status} : ${String(r.data?.error).slice(0, 60)}`);
 
-  console.log(failures === 0 ? '\n🎉 TOUS LES TESTS PASSENT' : `\n💥 ${failures} échec(s)`);
+  console.log(failures === 0 ? '\n TOUS LES TESTS PASSENT' : `\n ${failures} échec(s)`);
   process.exit(failures === 0 ? 0 : 1);
 }
 main().catch(e => { console.error(e); process.exit(1); });

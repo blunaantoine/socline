@@ -25,7 +25,7 @@ interface ChatMessage {
 const STORAGE_KEY = 'socline-support-chat';
 
 const WELCOME_MESSAGE =
-  'Bonjour 👋 Je suis Soco, l\'assistant Socline.\nJe peux vous renseigner sur les formules et prix, les abonnements, le portefeuille, les codes promo ou le suivi de votre lavage. Comment puis-je vous aider ?';
+  'Bonjour Je suis Soco, l\'assistant Socline.\nJe peux vous renseigner sur les formules et prix, les abonnements, le portefeuille, les codes promo ou le suivi de votre lavage. Comment puis-je vous aider ?';
 
 const QUICK_QUESTIONS = [
   'Comment réserver un lavage ?',

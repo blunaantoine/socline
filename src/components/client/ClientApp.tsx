@@ -196,7 +196,7 @@ export function ClientApp() {
         if (active) {
           setCurrentOrder(active);
           setShowTracking(true);
-          toast.info('Vous avez une commande en cours — reprise du suivi 📍', {
+          toast.info('Vous avez une commande en cours — reprise du suivi', {
             id: 'order-restore',
           });
         }
@@ -634,7 +634,7 @@ export function ClientApp() {
 
 // ---------------------------------------------------------------------
 // ReviewPopup — when a wash completes, the client receives the realtime
-// notification « Lavage terminé ✅ ». Catch it and open the rating popup
+// notification « Lavage terminé ». Catch it and open the rating popup
 // right away (stars + comment + favorite washer + before/after photos).
 // ---------------------------------------------------------------------
 function ReviewPopup() {
@@ -691,8 +691,8 @@ function ReviewPopup() {
       }
       toast.success(
         favorite
-          ? 'Merci ! Avis enregistré et laveur ajouté à vos favoris ❤️'
-          : 'Merci pour votre avis ⭐'
+          ? 'Merci ! Avis enregistré et laveur ajouté à vos favoris'
+          : 'Merci pour votre avis'
       );
       close();
     } catch {
@@ -706,7 +706,7 @@ function ReviewPopup() {
     <Dialog open={!!order} onOpenChange={(next) => { if (!next && !isSubmitting) close(); }}>
       <DialogContent className="max-w-sm rounded-2xl">
         <DialogHeader>
-          <DialogTitle className="text-center text-lg">Notez votre lavage ⭐</DialogTitle>
+          <DialogTitle className="text-center text-lg">Notez votre lavage</DialogTitle>
         </DialogHeader>
         {order && (
           <div className="space-y-4">

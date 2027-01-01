@@ -20,8 +20,8 @@ import { db } from './src/lib/db';
 const BASE = 'http://localhost:3000';
 let failures = 0;
 function check(name: string, cond: boolean, extra?: string) {
-  if (cond) console.log(`  ✅ ${name}${extra ? ` — ${extra}` : ''}`);
-  else { failures++; console.log(`  ❌ ${name}${extra ? ` — ${extra}` : ''}`); }
+  if (cond) console.log(`  [OK] ${name}${extra ? ` — ${extra}` : ''}`);
+  else { failures++; console.log(`  [ÉCHEC] ${name}${extra ? ` — ${extra}` : ''}`); }
 }
 function cookieFrom(res: any): string {
   const list = typeof res.headers.getSetCookie === 'function' ? res.headers.getSetCookie() : [res.headers.get('set-cookie') ?? ''];
@@ -283,7 +283,7 @@ async function main() {
     'chariow_api_key', 'chariow_pulse_secret', 'chariow_product_url',
   ] } } });
   await db.contentSlide.deleteMany({ where: { id: doneSlide.id } });
-  console.log('\n' + (failures === 0 ? '🎉 TOUS LES TESTS PASSENT' : `💥 ${failures} échec(s)`));
+  console.log('\n' + (failures === 0 ? ' TOUS LES TESTS PASSENT' : ` ${failures} échec(s)`));
   process.exit(failures === 0 ? 0 : 1);
 }
 

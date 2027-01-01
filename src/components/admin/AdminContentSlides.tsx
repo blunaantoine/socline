@@ -152,7 +152,7 @@ export function AdminContentSlides() {
         toast.error(data?.error || 'Erreur lors de l\'enregistrement');
         return;
       }
-      toast.success(editing ? 'Contenu modifié ✅' : 'Contenu publié ✅');
+      toast.success(editing ? 'Contenu modifié' : 'Contenu publié');
       setShowForm(false);
       setEditing(null);
       fetchSlides();
@@ -172,7 +172,7 @@ export function AdminContentSlides() {
     const data = await res.json().catch(() => null);
     if (data?.success) {
       setSlides((prev) => prev.map((s) => (s.id === slide.id ? { ...s, isActive: !s.isActive } : s)));
-      toast.success(slide.isActive ? 'Contenu masqué' : 'Contenu activé ✅');
+      toast.success(slide.isActive ? 'Contenu masqué' : 'Contenu activé');
     } else {
       toast.error(data?.error || 'Erreur');
     }

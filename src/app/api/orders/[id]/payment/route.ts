@@ -83,12 +83,12 @@ export async function POST(
       if (washerRecord?.userId) {
         const amountLabel = `${amount.toLocaleString('fr-FR')} XOF`;
         const title = order.isCompanyOrder
-          ? 'Lavage entreprise 🏢'
+          ? 'Lavage entreprise'
           : order.isSubscriptionOrder
-          ? 'Séance abonnement 👑'
+          ? 'Séance abonnement'
           : validMethod === 'CASH'
-            ? 'Paiement en espèces 💵'
-            : 'Paiement par portefeuille ✅';
+            ? 'Paiement en espèces'
+            : 'Paiement par portefeuille';
         const message = order.isCompanyOrder
           ? `Commande ${order.orderNumber} — voiture de service prise en charge par l'entreprise du client. Rien à encaisser : votre part vous sera créditée à la fin du lavage.`
           : order.isSubscriptionOrder

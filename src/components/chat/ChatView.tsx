@@ -9,7 +9,7 @@ import type { Socket } from 'socket.io-client';
 import {
   ArrowLeft, Send, MapPin, Camera, Loader2,
   Check, CheckCheck, Navigation, Image as ImageIcon,
-  Car, User, Clock
+  Car, User, Clock, Droplets, CheckCircle
 } from 'lucide-react';
 import { parseJsonResponse } from '@/lib/json-helper';
 import { isRealtimeEnabled } from '@/lib/realtime-flag';
@@ -27,12 +27,13 @@ interface MessageWithRead extends Message {
   readAt?: string;
 }
 
+// Réponses rapides — icônes professionnelles (lucide), pas d'émojis.
 const QUICK_MESSAGES = [
-  { id: 'ARRIVING', label: 'J\'arrive', icon: '🚗' },
-  { id: 'ON_SITE', label: 'Je suis sur place', icon: '📍' },
-  { id: 'DELAY', label: 'Petit retard', icon: '⏰' },
-  { id: 'STARTING', label: 'Je commence le lavage', icon: '🧽' },
-  { id: 'DONE', label: 'Lavage terminé!', icon: '✅' },
+  { id: 'ARRIVING', label: "J'arrive", icon: Car },
+  { id: 'ON_SITE', label: 'Je suis sur place', icon: MapPin },
+  { id: 'DELAY', label: 'Petit retard', icon: Clock },
+  { id: 'STARTING', label: 'Je commence le lavage', icon: Droplets },
+  { id: 'DONE', label: 'Lavage terminé!', icon: CheckCircle },
 ];
 
 export function ChatView({ conversation, onBack }: ChatViewProps) {
@@ -253,7 +254,7 @@ export function ChatView({ conversation, onBack }: ChatViewProps) {
   const handleShareLocation = async () => {
     try {
       const { latitude, longitude } = await getPrecisePosition({ maxWaitMs: 8000, goodAccuracy: 25 });
-      sendMessage('LOCATION', '📍 Position partagée', { latitude, longitude });
+      sendMessage('LOCATION', ' Position partagée', { latitude, longitude });
     } catch (error) {
       toast.error(error instanceof GeoError ? error.message : "Impossible d'obtenir votre position");
     }
@@ -374,8 +375,8 @@ export function ChatView({ conversation, onBack }: ChatViewProps) {
                   {/* Quick message badge */}
                   {message.type === 'QUICK_MESSAGE' && (
                     <div className={`text-xs mb-1 ${isOwn ? 'text-right' : 'text-left'}`}>
-                      <span className="bg-[#FFF3E0] text-[#C2410C] px-2 py-0.5 rounded-full">
-                        {QUICK_MESSAGES.find(q => q.id === message.quickType)?.icon} {message.content}
+                      <span className="bg-[#FFF3E0] text-[#C2410C] px-2 py-0.5 rounded-full inline-flex items-center gap-1">
+                        {(() => { const Q = QUICK_MESSAGES.find(q => q.id === message.quickType); return Q ? <Q.icon className="w-3 h-3 inline" /> : null; })()} {message.content}
                       </span>
                     </div>
                   )}
@@ -448,9 +449,9 @@ export function ChatView({ conversation, onBack }: ChatViewProps) {
             <button
               key={qm.id}
               onClick={() => handleSendQuickMessage(qm)}
-              className="flex-shrink-0 min-h-[36px] px-4 py-2 bg-[#FFF3E0] rounded-full text-sm text-[#C2410C] font-medium whitespace-nowrap active:scale-95 transition-transform"
+              className="flex-shrink-0 min-h-[36px] px-4 py-2 bg-[#FFF3E0] rounded-full text-sm text-[#C2410C] font-medium whitespace-nowrap active:scale-95 transition-transform inline-flex items-center gap-1.5"
             >
-              {qm.icon} {qm.label}
+              <qm.icon className="w-4 h-4" /> {qm.label}
             </button>
           ))}
         </div>

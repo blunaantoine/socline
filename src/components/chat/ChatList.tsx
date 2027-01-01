@@ -183,7 +183,7 @@ export function ChatList({ onBack }: ChatListProps) {
       {/* Info Banner */}
       <div className="bg-[#FFF3E0] px-4 py-3 text-center">
         <p className="text-xs text-[#C2410C]">
-          💬 Les conversations sont liées à vos commandes pour votre sécurité
+          Les conversations sont liées à vos commandes pour votre sécurité
         </p>
       </div>
     </div>

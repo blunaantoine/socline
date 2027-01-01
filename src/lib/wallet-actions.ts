@@ -113,7 +113,7 @@ export async function processDeposit(
       await notify({
         userId: walletInfo.userId,
         type: 'payment',
-        title: 'Rechargement validé ✅',
+        title: 'Rechargement validé',
         message: `Votre rechargement a été validé. Nouveau solde : ${fmtXof(walletInfo.balance)}.`,
         sms: phone
           ? {
@@ -126,7 +126,7 @@ export async function processDeposit(
       await notify({
         userId: walletInfo.userId,
         type: 'payment',
-        title: 'Rechargement échoué ❌',
+        title: 'Rechargement échoué',
         message: `Votre demande de rechargement n'a pas été validée. Contactez le support si vous avez déjà payé.`,
         sms: phone
           ? {
@@ -261,7 +261,7 @@ export async function processWithdrawal(
       await notify({
         userId: info.washerUserId,
         type: 'payment',
-        title: 'Retrait approuvé 💸',
+        title: 'Retrait approuvé',
         message:
           info.balanceAfter != null
             ? `Votre retrait de ${fmtXof(info.amount)} a été approuvé et payé sur votre Mobile Money. Nouveau solde de gains : ${fmtXof(info.balanceAfter)}.`
@@ -277,7 +277,7 @@ export async function processWithdrawal(
       await notify({
         userId: info.washerUserId,
         type: 'payment',
-        title: 'Retrait refusé ❌',
+        title: 'Retrait refusé',
         message: `Votre demande de retrait de ${fmtXof(info.amount)} a été refusée. Le montant reste sur vos gains.`,
         sms: phone
           ? {

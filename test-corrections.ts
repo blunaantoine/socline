@@ -18,10 +18,10 @@ const BASE = 'http://localhost:3000';
 let failures = 0;
 function check(name: string, cond: boolean, extra?: string) {
   if (cond) {
-    console.log(`  ✅ ${name}${extra ? ` — ${extra}` : ''}`);
+    console.log(`  [OK] ${name}${extra ? ` — ${extra}` : ''}`);
   } else {
     failures++;
-    console.log(`  ❌ ${name}${extra ? ` — ${extra}` : ''}`);
+    console.log(`  [ÉCHEC] ${name}${extra ? ` — ${extra}` : ''}`);
   }
 }
 
@@ -67,7 +67,7 @@ async function main() {
   const client = await login('90123456', '1234');
   const washer = await login('90234567', '1234');
   const admin = await login('71998155', '1234');
-  console.log('  ✅ connexions client / laveur / admin');
+  console.log('  connexions client / laveur / admin');
 
   const servicesRes = await api('GET', '/api/services', '');
   const svc = servicesRes.data?.services?.[0];
@@ -77,7 +77,7 @@ async function main() {
   let washerRec = await db.washer.findFirst({ include: { user: true } });
   if (!washerRec?.isVerified) {
     await api('PATCH', '/api/admin/washers', admin, { washerId: washerRec!.id, action: 'verify' });
-    console.log('  ✅ laveur de test vérifié par l\'admin');
+    console.log('  laveur de test vérifié par l\'admin');
   }
 
   // =====================================================================
@@ -260,7 +260,7 @@ async function main() {
   const unauth = await api('PATCH', `/api/admin/stations/${stationId}`, client, { description: 'hack' });
   check('accès non-admin refusé', unauth.status === 401 || unauth.status === 403, `HTTP ${unauth.status}`);
 
-  console.log(`\n${failures === 0 ? '🎉 TOUS LES TESTS PASSENT' : `⚠️  ${failures} test(s) en échec`}`);
+  console.log(`\n${failures === 0 ? ' TOUS LES TESTS PASSENT' : `  ${failures} test(s) en échec`}`);
 }
 
 main()

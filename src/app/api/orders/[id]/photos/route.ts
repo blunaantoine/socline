@@ -131,7 +131,7 @@ export async function POST(
     if (order.clientId) {
       await notify({
         userId: order.clientId,
-        title: type === 'BEFORE' ? 'Photo avant lavage 📸' : 'Photo après lavage 📸',
+        title: type === 'BEFORE' ? 'Photo avant lavage' : 'Photo après lavage',
         message: type === 'BEFORE'
           ? `Le laveur a photographié votre voiture avant le lavage « ${order.service?.name || ''} ».`
           : `Le lavage « ${order.service?.name || ''} » est terminé — photo du résultat envoyée.`,

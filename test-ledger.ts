@@ -11,8 +11,8 @@ import { db } from './src/lib/db';
 const BASE = 'http://localhost:3000';
 let failures = 0;
 function check(name: string, cond: boolean, extra?: string) {
-  if (cond) console.log(`  ✅ ${name}${extra ? ` — ${extra}` : ''}`);
-  else { failures++; console.log(`  ❌ ${name}${extra ? ` — ${extra}` : ''}`); }
+  if (cond) console.log(`  [OK] ${name}${extra ? ` — ${extra}` : ''}`);
+  else { failures++; console.log(`  [ÉCHEC] ${name}${extra ? ` — ${extra}` : ''}`); }
 }
 function cookieFrom(res: any): string {
   const list = typeof res.headers.getSetCookie === 'function' ? res.headers.getSetCookie() : [res.headers.get('set-cookie') ?? ''];
@@ -122,7 +122,7 @@ async function main() {
   const w4 = await db.washer.findUnique({ where: { id: washerId }, select: { totalEarnings: true } });
   check('cohérence comptable : Σ écritures = totalEarnings', Math.abs((sum._sum.amount || 0) - w4.totalEarnings) < 0.01, `Σ=${sum._sum.amount} / earnings=${w4.totalEarnings}`);
 
-  console.log(failures === 0 ? '\n🎉 TOUS LES TESTS PASSENT' : `\n💥 ${failures} échec(s)`);
+  console.log(failures === 0 ? '\n TOUS LES TESTS PASSENT' : `\n ${failures} échec(s)`);
   process.exit(failures === 0 ? 0 : 1);
 }
 main().catch(e => { console.error(e); process.exit(1); });

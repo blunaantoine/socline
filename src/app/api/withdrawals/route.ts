@@ -161,7 +161,7 @@ export async function POST(request: NextRequest) {
       await notify({
         userId: auth.user!.id,
         type: 'payment',
-        title: 'Demande de retrait envoyée ✅',
+        title: 'Demande de retrait envoyée',
         message: `Votre demande de retrait de ${fmt(amount)} XOF vers +228${rawPhone} (${trusted.operator ?? operator}) est en attente de validation.`,
         data: { withdrawalId: withdrawal.id, amount },
       });
@@ -175,7 +175,7 @@ export async function POST(request: NextRequest) {
         await notify({
           userId: admin.id,
           type: 'payment',
-          title: 'Nouvelle demande de retrait 💰',
+          title: 'Nouvelle demande de retrait',
           message: `${washer.user?.name ?? 'Un laveur'} demande un retrait de ${fmt(amount)} XOF vers +228${rawPhone} (${trusted.operator ?? operator}). Ouvrez Retraits Laveurs pour traiter.`,
           data: { withdrawalId: withdrawal.id, amount, washerId: washer.id },
           sms: admin.phone

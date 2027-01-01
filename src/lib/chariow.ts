@@ -188,6 +188,10 @@ export async function matchDepositForSale(
   const wallet = await db.wallet.findUnique({ where: { userId: user.id } });
   if (!wallet) return null;
 
+  // Dépôts PENDING des dernières 48 h — du PLUS RÉCENT au plus ancien :
+  // l'intention de recharge du client est TOUJOURS la plus récente (créée
+  // juste avant la redirection vers Chariow). Une ancienne intention
+  // abandonnée ne doit JAMAIS capter le crédit d'un paiement récent.
   const pending = await db.walletTransaction.findMany({
     where: {
       walletId: wallet.id,
@@ -196,12 +200,15 @@ export async function matchDepositForSale(
       status: 'PENDING',
       createdAt: { gte: new Date(Date.now() - 48 * 3_600_000) },
     },
-    orderBy: { createdAt: 'asc' },
+    orderBy: { createdAt: 'desc' },
   });
   if (pending.length === 0) return null;
 
-  // Montant exact d'abord (le plus récent), sinon le plus ancien en attente.
-  const exact = [...pending].reverse().find((t) => Math.round(t.amount) === Math.round(sale.amount));
+  // 1) Montant EXACT (le plus récent des correspondants) — le client a payé
+  //    le montant qu'il avait saisi : rapprochement certain.
+  // 2) Sinon : le PLUS RÉCENT en attente (Prix libre — le montant payé peut
+  //    différer de l'intention ; le crédit porte le montant réellement payé).
+  const exact = pending.find((t) => Math.round(t.amount) === Math.round(sale.amount));
   const target = exact ?? pending[0];
   return { transactionId: target.id, amountToCredit: sale.amount };
 }

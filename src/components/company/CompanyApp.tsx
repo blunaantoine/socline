@@ -232,7 +232,7 @@ function HomeTab({
 
   return (
     <div className="space-y-4">
-      <p className="text-body text-soft">Bonjour{userName ? ` ${userName.split(' ')[0]}` : ''} 👋</p>
+      <p className="text-body text-soft">Bonjour{userName ? ` ${userName.split(' ')[0]}` : ''}</p>
 
       <section className={`p-4 ${CARD_CLASSES}`}>
         <div className="flex items-baseline justify-between">

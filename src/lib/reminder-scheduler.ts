@@ -74,7 +74,7 @@ async function sendDueReminders(): Promise<void> {
       // Notification client.
       await notify({
         userId: order.client.id,
-        title: 'Rappel de votre rendez-vous 🔔',
+        title: 'Rappel de votre rendez-vous',
         message: `Votre lavage « ${serviceName} » est prévu ${when}. ${washerName} passera à : ${address}.`,
         type: 'order',
         data: { orderId: order.id, orderNumber: order.orderNumber, kind: 'SCHEDULED_REMINDER' },
@@ -85,7 +85,7 @@ async function sendDueReminders(): Promise<void> {
       if (washerUserId) {
         await notify({
           userId: washerUserId,
-          title: 'Rappel : lavage planifié 🔔',
+          title: 'Rappel : lavage planifié',
           message: `Lavage « ${serviceName} » prévu ${when} chez ${clientName} (${address}). Préparez votre matériel.`,
           type: 'order',
           data: { orderId: order.id, orderNumber: order.orderNumber, kind: 'SCHEDULED_REMINDER' },

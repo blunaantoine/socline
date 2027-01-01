@@ -234,7 +234,7 @@ export function NotificationCenter() {
               </div>
               <div className="min-w-0">
                 <p className="font-medium text-[#212121] text-sm">
-                  Notifications temps réel actives ✅
+                  Notifications temps réel actives
                 </p>
                 <p className="text-xs text-[#757575]">
                   Alertes instantanées dans l&apos;app + SMS pour les paiements

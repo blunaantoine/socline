@@ -53,7 +53,7 @@ const CLIENT_STATUS_NOTIFS: Record<
   { title: string; message: (order: OrderForNotification) => string }
 > = {
   ACCEPTED: {
-    title: 'Commande acceptée ✅',
+    title: 'Commande acceptée',
     message: (o) => {
       const base = `${o.washer?.user?.name || 'Votre laveur'} a accepté votre commande « ${o.service?.name || ''} ».`;
       // Commande planifiée : l'acceptation devient une confirmation ferme de rendez-vous.
@@ -65,21 +65,21 @@ const CLIENT_STATUS_NOTIFS: Record<
     },
   },
   EN_ROUTE: {
-    title: 'Le laveur est en route 🚗',
+    title: 'Le laveur est en route',
     message: (o) =>
       `${o.washer?.user?.name || 'Votre laveur'} se dirige vers : ${o.address || 'votre adresse'}.`,
   },
   ARRIVED: {
-    title: 'Le laveur est arrivé 📍',
+    title: 'Le laveur est arrivé',
     message: (o) =>
       `${o.washer?.user?.name || 'Votre laveur'} est sur place. Vous pouvez l'accueillir.`,
   },
   IN_PROGRESS: {
-    title: 'Lavage en cours 🧼',
+    title: 'Lavage en cours',
     message: (o) => `Le lavage « ${o.service?.name || ''} » a commencé.`,
   },
   COMPLETED: {
-    title: 'Lavage terminé ✅',
+    title: 'Lavage terminé',
     message: (o) =>
       o.isCompanyOrder
         ? `« ${o.service?.name || 'Votre lavage'} » est terminé — lavage pris en charge par votre entreprise. Merci de votre confiance !`
@@ -88,7 +88,7 @@ const CLIENT_STATUS_NOTIFS: Record<
         : `« ${o.service?.name || 'Votre lavage'} » est terminé. Merci de votre confiance !`,
   },
   CANCELLED: {
-    title: 'Commande annulée ❌',
+    title: 'Commande annulée',
     message: (o) =>
       `« ${o.service?.name || 'Votre commande'} » a été annulée${o.cancelReason ? ` — ${o.cancelReason}` : ''}.`,
   },
@@ -127,7 +127,7 @@ export async function notifyOrderStatusChange(
       if (order.status === 'CANCELLED' && options.actorRole === 'CLIENT') {
         await notify({
           userId: washerUserId,
-          title: 'Commande annulée ❌',
+          title: 'Commande annulée',
           message: `« ${serviceName} » a été annulée par le client${order.cancelReason ? ` — ${order.cancelReason}` : ''}.`,
           type: 'order',
           data: { orderId: order.id, orderNumber: order.orderNumber, status: order.status },
@@ -145,7 +145,7 @@ export async function notifyOrderStatusChange(
         if (order.isCompanyOrder) {
           await notify({
             userId: washerUserId,
-            title: 'Lavage entreprise 🏢',
+            title: 'Lavage entreprise',
             message: `Commande ${order.orderNumber} — voiture de service prise en charge par l'entreprise du client. Rien à encaisser : votre part vous sera créditée à la fin du lavage.`,
             type: 'payment',
             data: { orderId: order.id, orderNumber: order.orderNumber, method: 'COMPANY', amount: 0 },
@@ -153,7 +153,7 @@ export async function notifyOrderStatusChange(
         } else if (order.isSubscriptionOrder) {
           await notify({
             userId: washerUserId,
-            title: 'Séance abonnement 👑',
+            title: 'Séance abonnement',
             message: `Commande ${order.orderNumber} — prestation réglée via l'abonnement du client. Rien à encaisser : votre part vous sera créditée à la fin du lavage.`,
             type: 'payment',
             data: { orderId: order.id, orderNumber: order.orderNumber, method: 'SUBSCRIPTION', amount: 0 },
@@ -161,7 +161,7 @@ export async function notifyOrderStatusChange(
         } else if (method === 'CASH') {
           await notify({
             userId: washerUserId,
-            title: 'Paiement en espèces 💵',
+            title: 'Paiement en espèces',
             message: `Commande ${order.orderNumber} — encaissez ${(amount ?? 0).toLocaleString('fr-FR')} XOF en espèces auprès du client à la fin du lavage.`,
             type: 'payment',
             data: { orderId: order.id, orderNumber: order.orderNumber, method: 'CASH', amount },
@@ -169,7 +169,7 @@ export async function notifyOrderStatusChange(
         } else if (method === 'WALLET') {
           await notify({
             userId: washerUserId,
-            title: 'Paiement par portefeuille ✅',
+            title: 'Paiement par portefeuille',
             message: `Commande ${order.orderNumber} — ${(amount ?? 0).toLocaleString('fr-FR')} XOF déjà réglés via le portefeuille. Rien à encaisser.`,
             type: 'payment',
             data: { orderId: order.id, orderNumber: order.orderNumber, method: 'WALLET', amount },
@@ -182,7 +182,7 @@ export async function notifyOrderStatusChange(
         if (order.isCompanyOrder) {
           await notify({
             userId: washerUserId,
-            title: 'Lavage entreprise terminé 💰',
+            title: 'Lavage entreprise terminé',
             message: `« ${serviceName} » terminée — ${fmt(options.washerAmount)} F ajoutés à vos gains.`,
             type: 'payment',
             data: { orderId: order.id, orderNumber: order.orderNumber, amount: options.washerAmount, method: 'COMPANY' },
@@ -192,7 +192,7 @@ export async function notifyOrderStatusChange(
         if (options.isSubscriptionOrder) {
           await notify({
             userId: washerUserId,
-            title: 'Séance abonnement validée 💰',
+            title: 'Séance abonnement validée',
             message: `« ${serviceName} » terminée — séance d'abonnement validée, ${fmt(options.washerAmount)} F ajoutés à vos gains.`,
             type: 'payment',
             data: {
@@ -206,7 +206,7 @@ export async function notifyOrderStatusChange(
         }
         await notify({
           userId: washerUserId,
-          title: 'Prestation validée 💰',
+          title: 'Prestation validée',
           message: isCash
             ? `« ${serviceName} » terminée — ${fmt(options.washerAmount)} XOF encaissés en espèces (rien n'est ajouté à vos gains, vous avez l'argent en main). Commission Socline : ${fmt(options.commissionAmount ?? 0)} XOF à régler depuis votre portefeuille.`
             : `« ${serviceName} » terminée — ${fmt(options.washerAmount)} XOF ajoutés à vos gains.`,

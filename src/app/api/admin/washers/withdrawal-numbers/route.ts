@@ -98,7 +98,7 @@ export async function POST(request: NextRequest) {
     await notify({
       userId: washer.userId,
       type: 'payment',
-      title: 'Numéro de retrait ajouté ✅',
+      title: 'Numéro de retrait ajouté',
       message: `Un numéro de retrait +228${raw} a été ajouté à votre compte par l'administrateur.`,
       data: { phoneNumber: raw },
     });

@@ -129,7 +129,7 @@ export function PushNotificationSetup({
     const res = await enablePushNotifications();
     if (res.ok) {
       setStatus('enabled');
-      toast('Notifications push activées 🔔', {
+      toast('Notifications push activées', {
         description: 'Vous recevrez les alertes Socline même app fermée.',
       });
       return;
@@ -173,7 +173,7 @@ export function PushNotificationSetup({
               'Bloqué — autorisez les notifications dans votre navigateur'}
             {status === 'off' && description}
             {status === 'enabling' && 'Activation…'}
-            {status === 'enabled' && 'Activées — vous recevrez les alertes ✅'}
+            {status === 'enabled' && 'Activées — vous recevrez les alertes'}
           </p>
         </div>
       </div>

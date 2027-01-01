@@ -214,7 +214,7 @@ export function ActivityHistory({ userId, onBack }: { userId: string; onBack: ()
                         en amont) — on affiche la pastille dédiée. */}
                     {activity.type === 'ORDER' && activity.isSubscription ? (
                       <span className="font-semibold text-sm text-purple-700 bg-purple-100 rounded-full px-2 py-0.5">
-                        👑 Abonnement
+                        Abonnement
                       </span>
                     ) : activity.amount !== undefined && (
                       <span className={`font-semibold text-sm ${

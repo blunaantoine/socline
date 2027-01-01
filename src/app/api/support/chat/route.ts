@@ -208,7 +208,7 @@ export async function POST(request: NextRequest) {
       reply = reply.split(ESCALATION_MARKER)[0].trim();
       if (!reply) {
         reply =
-          'Je transmets votre demande à l\'équipe Socline. Un agent vous recontactera très vite. 🙏';
+          'Je transmets votre demande à l\'équipe Socline. Un agent vous recontactera très vite.';
       }
 
       const digest = messages

@@ -132,7 +132,7 @@ function AuthError({ message }: { message: string }) {
   );
 }
 
-/* Champ téléphone : drapeau 🇹🇬 + préfixe +228 dans un bloc séparé (maquette). */
+/* Champ téléphone : drapeau + préfixe +228 dans un bloc séparé (maquette). */
 function PhoneField({
   value,
   onChange,
@@ -154,7 +154,7 @@ function PhoneField({
           } rounded-xl flex items-center gap-1.5 flex-shrink-0`}
         >
           <span className="text-lg leading-none" aria-hidden="true">
-            🇹🇬
+           
           </span>
           <span className="text-sm font-semibold text-[#1C1410]">+228</span>
         </div>
