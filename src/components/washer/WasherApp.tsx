@@ -23,6 +23,7 @@ import type { Socket } from 'socket.io-client';
 import { ChatView } from '@/components/chat/ChatView';
 import { toast } from 'sonner';
 import { parseJsonResponse } from '@/lib/json-helper';
+import { fileToCompressedDataUrl } from '@/lib/photo-compress';
 import { StationDashboard } from '@/components/washer/StationDashboard';
 import { onSoclineNotification } from '@/components/RealtimeNotifications';
 import { isRealtimeEnabled } from '@/lib/realtime-flag';
@@ -68,39 +69,8 @@ interface WasherStats {
   walletBalance: number;
 }
 
-// ---------------------------------------------------------------------
-// Client-side photo compression: read the camera file, downscale to a
-// max 900px edge and re-encode as JPEG (~100–300 KB) so the data URL
-// fits comfortably in SQLite and over the wire.
-// ---------------------------------------------------------------------
-async function fileToCompressedDataUrl(file: File, maxSize = 900, quality = 0.72): Promise<string> {
-  const dataUrl = await new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(reader.result as string);
-    reader.onerror = () => reject(new Error('read failed'));
-    reader.readAsDataURL(file);
-  });
+// Compression photo : partagée avec l'espace station (src/lib/photo-compress.ts).
 
-  try {
-    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-      const image = new Image();
-      image.onload = () => resolve(image);
-      image.onerror = () => reject(new Error('decode failed'));
-      image.src = dataUrl;
-    });
-    const scale = Math.min(1, maxSize / Math.max(img.width, img.height));
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.max(1, Math.round(img.width * scale));
-    canvas.height = Math.max(1, Math.round(img.height * scale));
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return dataUrl;
-    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-    return canvas.toDataURL('image/jpeg', quality);
-  } catch {
-    // If decoding fails (exotic format), send the original file as-is.
-    return dataUrl;
-  }
-}
 
 interface PhotoCaptureDialogProps {
   open: boolean;

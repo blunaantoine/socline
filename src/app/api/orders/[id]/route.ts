@@ -73,7 +73,9 @@ export async function GET(
 // ---------------------------------------------------------------------------
 const ORDER_TRANSITIONS: Record<string, string[]> = {
   PENDING: ['ACCEPTED', 'CANCELLED'],
-  ACCEPTED: ['EN_ROUTE', 'CANCELLED'],
+  // Espace station « sur place » : le client DÉPOSE son véhicule à la
+  // station — ACCEPTED → ARRIVED sans passage par EN_ROUTE (déplacement).
+  ACCEPTED: ['EN_ROUTE', 'ARRIVED', 'CANCELLED'],
   EN_ROUTE: ['ARRIVED', 'CANCELLED'],
   // BUG-005 (cas D/E) : l'annulation reste possible après l'arrivée du laveur
   // et après le début du lavage — frais éventuels calculés côté serveur
@@ -163,12 +165,23 @@ export async function PATCH(
       // refusée » côté client) avant de l'avoir acceptée. PENDING est donc
       // annulable par le laveur attribué (jamais pour les commandes du bassin
       // commun, dont washerId est null → isOwnOrder faux).
+      // Espace station : le propriétaire peut aussi REFUSER une commande
+      // destinée à SA station avant de l'avoir acceptée (PENDING, washerId
+      // null). BUG-015 : impossible pour toute commande hors de sa station,
+      // et un laveur indépendant ne peut jamais refuser une commande station.
+      const isStationCancel =
+        washer.washerType === 'STATION_OWNER' &&
+        !!existingOrder.stationId &&
+        existingOrder.stationId === washer.stationId;
       const isOwnCancel =
-        status === 'CANCELLED' && isOwnOrder && ['PENDING', 'ACCEPTED', 'EN_ROUTE'].includes(existingOrder.status);
+        status === 'CANCELLED' &&
+        (isOwnOrder || isStationCancel) &&
+        ['PENDING', 'ACCEPTED', 'EN_ROUTE'].includes(existingOrder.status);
 
       // Availability is enforced SERVER-SIDE (parity with PATCH /api/orders):
-      // an offline washer cannot grab jobs from the pool.
-      if (isSelfAssign && !washer.isAvailable) {
+      // an offline washer cannot grab jobs from the pool. Une STATION n'a pas
+      // de mode « en ligne » (son ouverture est station.isActive).
+      if (isSelfAssign && !washer.isAvailable && washer.washerType !== 'STATION_OWNER') {
         return NextResponse.json(
           { success: false, error: 'Vous êtes hors ligne. Passez « En ligne » pour accepter des commandes.' },
           { status: 403 }
@@ -187,9 +200,50 @@ export async function PATCH(
       // BUG-007 : commission espèces impayée → nouvelles acceptations bloquées.
       if (isSelfAssign && washer.cashDebt > 0) {
         return NextResponse.json(
-          { success: false, error: `Commission espèces non réglée (${washer.cashDebt.toLocaleString('fr-FR')} XOF). Réglez-la depuis votre portefeuille pour accepter de nouvelles prestations.` },
+          {
+            success: false,
+            error: `Commission espèces non réglée (${washer.cashDebt.toLocaleString('fr-FR')} XOF). ${
+              washer.washerType === 'STATION_OWNER'
+                ? 'Réglez-la depuis le portefeuille de votre station pour accepter de nouvelles commandes.'
+                : 'Réglez-la depuis votre portefeuille pour accepter de nouvelles prestations.'
+            }`,
+          },
           { status: 403 }
         );
+      }
+
+      // -----------------------------------------------------------------
+      // BUG-015 : séparation STRICTE des circuits d'attribution (serveur).
+      //   · Commande EN STATION → seul le PROPRIÉTAIRE de cette station
+      //     peut l'accepter (jamais un laveur indépendant).
+      //   · Commande INDIVIDUELLE → seuls les laveurs INDÉPENDANTS peuvent
+      //     l'accepter (jamais une station).
+      // -----------------------------------------------------------------
+      if (isSelfAssign) {
+        if (existingOrder.stationId) {
+          if (
+            washer.washerType !== 'STATION_OWNER' ||
+            washer.stationId !== existingOrder.stationId
+          ) {
+            return NextResponse.json(
+              {
+                success: false,
+                error:
+                  "Cette commande est destinée à la station partenaire sélectionnée — elle s'accepte depuis l'espace de cette station.",
+              },
+              { status: 403 }
+            );
+          }
+        } else if (washer.washerType === 'STATION_OWNER') {
+          return NextResponse.json(
+            {
+              success: false,
+              error:
+                "Cette commande est destinée aux laveurs indépendants — elle n'apparaît pas dans votre espace station.",
+            },
+            { status: 403 }
+          );
+        }
       }
 
       if (isSelfAssign) {
@@ -219,7 +273,7 @@ export async function PATCH(
             { status: 400 }
           );
         }
-        resolvedCancelReason = `Annulée par le laveur : ${washerReason}`;
+        resolvedCancelReason = `${washer.washerType === 'STATION_OWNER' ? 'Annulée par la station' : 'Annulée par le laveur'} : ${washerReason}`;
       }
     } else if (session.role === 'CLIENT') {
       // BUG-005 §5.1 : annulation possible à toutes les phases (cas A à E) ;

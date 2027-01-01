@@ -348,6 +348,10 @@ interface Withdrawal {
   adminNotes: string | null;
   transactionRef: string | null;
   createdAt: string;
+  // BUG-015 : circuit du retrait — laveur indépendant ou station partenaire.
+  kind?: 'washer' | 'station';
+  stationName?: string | null;
+  stationOwnerPhone?: string | null;
   washer?: {
     id: string;
     userId: string;
@@ -356,7 +360,7 @@ interface Withdrawal {
       name: string;
       phone: string;
     };
-  };
+  } | null;
 }
 
 // Demande de remboursement client (annulation de commande) — RÈGLE 2026-12 :
@@ -725,13 +729,17 @@ export function AdminPanel() {
     }
   };
 
-  // Handle withdrawal action
-  const handleWithdrawalAction = async (withdrawalId: string, action: 'approve' | 'reject') => {
+  // Handle withdrawal action (laveur indépendant OU station partenaire)
+  const handleWithdrawalAction = async (
+    withdrawalId: string,
+    action: 'approve' | 'reject',
+    kind: 'washer' | 'station' = 'washer'
+  ) => {
     try {
       const res = await fetch('/api/admin/withdrawals', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ withdrawalId, action }),
+        body: JSON.stringify({ withdrawalId, action, kind }),
       });
 
       const data = await parseJsonResponse<any>(res);
@@ -4465,11 +4473,11 @@ function AdminDeposits({ deposits, isLoading, onRefresh, onAction }: {
 }
 
 // Admin Withdrawals (Retraits Laveurs)
-function AdminWithdrawals({ withdrawals, isLoading, onRefresh, onAction }: { 
+function AdminWithdrawals({ withdrawals, isLoading, onRefresh, onAction }: {
   withdrawals: Withdrawal[];
   isLoading: boolean;
   onRefresh: () => void;
-  onAction: (id: string, action: 'approve' | 'reject') => void;
+  onAction: (id: string, action: 'approve' | 'reject', kind?: 'washer' | 'station') => void;
 }) {
   return (
     <div className="p-4 space-y-4">
@@ -4493,16 +4501,27 @@ function AdminWithdrawals({ withdrawals, isLoading, onRefresh, onAction }: {
                 <div className="flex justify-between items-start mb-3">
                   <div className="flex-1">
                     <div className="flex items-center gap-2 mb-1">
-                      <h3 className="font-medium text-ink">{withdrawal.washer?.user?.name || 'Laveur'}</h3>
+                      <h3 className="font-medium text-ink">
+                        {withdrawal.kind === 'station'
+                          ? withdrawal.stationName || 'Station partenaire'
+                          : withdrawal.washer?.user?.name || 'Laveur'}
+                      </h3>
+                      {withdrawal.kind === 'station' ? (
+                        <Badge className="bg-teal-50 text-teal-700 border-teal-200">Station</Badge>
+                      ) : null}
                       <Badge className="bg-amber-50 text-amber-800">En attente</Badge>
                     </div>
-                    <p className="text-xs text-soft">{withdrawal.washer?.user?.phone || 'N/A'}</p>
+                    <p className="text-xs text-soft">
+                      {withdrawal.kind === 'station'
+                        ? withdrawal.stationOwnerPhone || 'N/A'
+                        : withdrawal.washer?.user?.phone || 'N/A'}
+                    </p>
                   </div>
                   <div className="text-right">
-                    <p className="text-xl font-bold text-soft">{withdrawal.amount.toLocaleString()} XOF</p>
+                    <p className="text-xl font-bold text-soft">{withdrawal.amount.toLocaleString('fr-FR')} XOF</p>
                   </div>
                 </div>
-                
+
                 <div className="bg-app rounded-lg p-3 space-y-2 mb-3">
                   <div className="flex items-center gap-2">
                     <Phone className="w-4 h-4 text-soft" />
@@ -4525,7 +4544,7 @@ function AdminWithdrawals({ withdrawals, isLoading, onRefresh, onAction }: {
                 <div className="flex gap-2">
                   <Button
                     className="flex-1 bg-brand-ink hover:bg-brand-ink-strong"
-                    onClick={() => onAction(withdrawal.id, 'approve')}
+                    onClick={() => onAction(withdrawal.id, 'approve', withdrawal.kind)}
                   >
                     <CheckCircle className="w-4 h-4 mr-2" />
                     Approuver
@@ -4533,7 +4552,7 @@ function AdminWithdrawals({ withdrawals, isLoading, onRefresh, onAction }: {
                   <Button
                     variant="destructive"
                     className="flex-1"
-                    onClick={() => onAction(withdrawal.id, 'reject')}
+                    onClick={() => onAction(withdrawal.id, 'reject', withdrawal.kind)}
                   >
                     <XCircle className="w-4 h-4 mr-2" />
                     Rejeter

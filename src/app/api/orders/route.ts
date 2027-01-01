@@ -107,8 +107,24 @@ export async function GET(request: NextRequest) {
       // The pool is sorted by PROXIMITY to the washer (closest first);
       // orders without coordinates land at the end of the list.
       if (status === 'PENDING') {
+        // -----------------------------------------------------------------
+        // BUG-015 : circuits d'attribution STRICTEMENT séparés.
+        //   · Le bassin commun n'est visible que des laveurs INDÉPENDANTS,
+        //     et ne contient JAMAIS les commandes de station (circuit propre
+        //     à chaque station : elles arrivent dans l'espace de la station
+        //     concernée) ni les demandes directes déjà attribuées (BUG-010).
+        //   · Un PROPRIÉTAIRE DE STATION ne voit AUCUN bassin : ses commandes
+        //     lui parviennent via ?stationId= (espace station).
+        // -----------------------------------------------------------------
+        if (washer.washerType === 'STATION_OWNER') {
+          return NextResponse.json({ success: true, orders: [] });
+        }
         orders = await db.order.findMany({
-          where: { status: 'PENDING' },
+          where: {
+            status: 'PENDING',
+            stationId: null,
+            washerId: null,
+          },
           include: baseInclude,
           orderBy: { createdAt: 'desc' },
         });
@@ -531,11 +547,39 @@ export async function POST(request: NextRequest) {
             .catch(() => undefined);
           emitRealtime([`user:${target.userId}`], 'order:new', order);
         }
+      } else if (order.stationId) {
+        // -----------------------------------------------------------------
+        // BUG-015 : commande EN STATION → notifiée UNIQUEMENT au
+        // propriétaire de la station concernée (jamais diffusée au bassin
+        // des laveurs indépendants).
+        // -----------------------------------------------------------------
+        const stationOwner = await db.station.findUnique({
+          where: { id: order.stationId },
+          select: { ownerId: true, name: true },
+        });
+        if (stationOwner?.ownerId) {
+          await db.notification
+            .create({
+              data: {
+                userId: stationOwner.ownerId,
+                title: 'Nouvelle demande pour votre station',
+                message: `${service.name} — ${address}`,
+                type: 'NEW_ORDER',
+                data: JSON.stringify({ orderId: order.id, orderNumber }),
+              },
+            })
+            .catch(() => undefined);
+          emitRealtime([`user:${stationOwner.ownerId}`], 'order:new', order);
+        }
       } else {
+      // BUG-015 : commande INDIVIDUELLE → diffusée UNIQUEMENT aux laveurs
+      // INDÉPENDANTS en ligne (les stations ne reçoivent jamais les
+      // commandes destinées aux laveurs).
       const onlineWashers = await db.washer.findMany({
         where: {
           isAvailable: true,
           isVerified: true,
+          washerType: 'INDEPENDENT',
           user: { isActive: true, role: 'WASHER' },
         },
         select: { userId: true },
@@ -591,7 +635,9 @@ export async function POST(request: NextRequest) {
 // ---------------------------------------------------------------------------
 const ORDER_TRANSITIONS: Record<string, string[]> = {
   PENDING: ['ACCEPTED', 'CANCELLED'],
-  ACCEPTED: ['EN_ROUTE', 'CANCELLED'],
+  // Espace station « sur place » : le client DÉPOSE son véhicule à la
+  // station — ACCEPTED → ARRIVED sans passage par EN_ROUTE (déplacement).
+  ACCEPTED: ['EN_ROUTE', 'ARRIVED', 'CANCELLED'],
   EN_ROUTE: ['ARRIVED', 'CANCELLED'],
   // BUG-005 (cas D/E) : l'annulation reste possible après l'arrivée du laveur
   // et après le début du lavage — les frais éventuels sont calculés côté
@@ -672,12 +718,24 @@ export async function PATCH(request: NextRequest) {
       // refusée » côté client) avant de l'avoir acceptée. PENDING est donc
       // annulable par le laveur attribué (jamais pour les commandes du bassin
       // commun, dont washerId est null → isOwnOrder faux).
+      // Espace station : le propriétaire peut aussi REFUSER une commande
+      // destinée à SA station avant de l'avoir acceptée (PENDING, washerId
+      // null). BUG-015 : impossible pour toute commande hors de sa station,
+      // et un laveur indépendant ne peut jamais refuser une commande station.
+      const isStationCancel =
+        washer.washerType === 'STATION_OWNER' &&
+        !!existingOrder.stationId &&
+        existingOrder.stationId === washer.stationId;
       const isOwnCancel =
-        status === 'CANCELLED' && isOwnOrder && ['PENDING', 'ACCEPTED', 'EN_ROUTE'].includes(existingOrder.status);
+        status === 'CANCELLED' &&
+        (isOwnOrder || isStationCancel) &&
+        ['PENDING', 'ACCEPTED', 'EN_ROUTE'].includes(existingOrder.status);
 
       // Availability is enforced SERVER-SIDE: an offline washer cannot grab
       // jobs from the pool (the toggle is persisted via PATCH /api/washers/[userId]).
-      if (isSelfAssign && !washer.isAvailable) {
+      // Une STATION n'a pas de mode « en ligne » : son ouverture est
+      // station.isActive, contrôlée à la création de la commande.
+      if (isSelfAssign && !washer.isAvailable && washer.washerType !== 'STATION_OWNER') {
         return NextResponse.json(
           { error: 'Vous êtes hors ligne. Passez « En ligne » pour accepter des commandes.' },
           { status: 403 }
@@ -699,9 +757,47 @@ export async function PATCH(request: NextRequest) {
       // son portefeuille avant de reprendre l'activité.
       if (isSelfAssign && washer.cashDebt > 0) {
         return NextResponse.json(
-          { error: `Commission espèces non réglée (${washer.cashDebt.toLocaleString('fr-FR')} XOF). Réglez-la depuis votre portefeuille pour accepter de nouvelles prestations.` },
+          {
+            error: `Commission espèces non réglée (${washer.cashDebt.toLocaleString('fr-FR')} XOF). ${
+              washer.washerType === 'STATION_OWNER'
+                ? 'Réglez-la depuis le portefeuille de votre station pour accepter de nouvelles commandes.'
+                : 'Réglez-la depuis votre portefeuille pour accepter de nouvelles prestations.'
+            }`,
+          },
           { status: 403 }
         );
+      }
+
+      // -----------------------------------------------------------------
+      // BUG-015 : séparation STRICTE des circuits d'attribution (serveur).
+      //   · Commande EN STATION → seul le PROPRIÉTAIRE de cette station
+      //     peut l'accepter (jamais un laveur indépendant).
+      //   · Commande INDIVIDUELLE → seuls les laveurs INDÉPENDANTS peuvent
+      //     l'accepter (jamais une station).
+      // -----------------------------------------------------------------
+      if (isSelfAssign) {
+        if (existingOrder.stationId) {
+          if (
+            washer.washerType !== 'STATION_OWNER' ||
+            washer.stationId !== existingOrder.stationId
+          ) {
+            return NextResponse.json(
+              {
+                error:
+                  "Cette commande est destinée à la station partenaire sélectionnée — elle s'accepte depuis l'espace de cette station.",
+              },
+              { status: 403 }
+            );
+          }
+        } else if (washer.washerType === 'STATION_OWNER') {
+          return NextResponse.json(
+            {
+              error:
+                "Cette commande est destinée aux laveurs indépendants — elle n'apparaît pas dans votre espace station.",
+            },
+            { status: 403 }
+          );
+        }
       }
 
       if (isSelfAssign) {
@@ -725,7 +821,7 @@ export async function PATCH(request: NextRequest) {
             { status: 400 }
           );
         }
-        resolvedCancelReason = `Annulée par le laveur : ${washerReason}`;
+        resolvedCancelReason = `${washer.washerType === 'STATION_OWNER' ? 'Annulée par la station' : 'Annulée par le laveur'} : ${washerReason}`;
       }
     } else if (session.role === 'CLIENT') {
       // BUG-005 §5.1 : annulation possible à toutes les phases (cas A à E) ;

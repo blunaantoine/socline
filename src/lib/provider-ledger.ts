@@ -447,6 +447,68 @@ export async function settleCashDebt(
 }
 
 // ---------------------------------------------------------------------------
+// Règlement de la commission espèces — STATION (parité BUG-007 laveur).
+//
+// La station encaisse les prestations en espèces sur place : la part
+// SOCLINE devient une dette (cashDebt) qui bloque ses retraits ET ses
+// nouvelles acceptations. Source de règlement : le SOLDE DISPONIBLE de la
+// station (earningsBalance) — le netting honnête, la dette étant la part
+// plateforme des espèces détenues. Écriture DEBT_SETTLEMENT tracée.
+// ---------------------------------------------------------------------------
+
+export interface SettleStationDebtResult {
+  settled: number;
+  remainingDebt: number;
+}
+
+export async function settleStationCashDebt(
+  tx: DbClient,
+  input: { stationId: string; amount?: number }
+): Promise<SettleStationDebtResult> {
+  const station = await tx.station.findUnique({
+    where: { id: input.stationId },
+    select: { id: true, cashDebt: true, earningsBalance: true },
+  });
+  if (!station) throw new Error('Station introuvable');
+
+  const debt = round2(station.cashDebt);
+  if (debt <= 0) {
+    return { settled: 0, remainingDebt: 0 };
+  }
+
+  const target = round2(
+    Math.min(debt, input.amount && input.amount > 0 ? input.amount : debt)
+  );
+  if (target <= 0) throw new Error('Montant à régler invalide');
+
+  if (round2(station.earningsBalance) < target) {
+    throw new Error(
+      `Solde disponible insuffisant (${Math.round(station.earningsBalance).toLocaleString('fr-FR')} XOF) — la commission espèces due est de ${Math.round(debt).toLocaleString('fr-FR')} XOF.`
+    );
+  }
+
+  const remaining = round2(debt - target);
+
+  await writeLedgerEntry(tx, {
+    stationId: station.id,
+    type: 'DEBT_SETTLEMENT',
+    amount: -target,
+    paymentMethod: 'SOLDE_STATION',
+    description: `Règlement de commission espèces : ${target} XOF prélevés sur le solde de la station — dette restante ${remaining} XOF`,
+  });
+
+  await tx.station.update({
+    where: { id: station.id },
+    data: {
+      earningsBalance: { decrement: target },
+      cashDebt: { decrement: target },
+    },
+  });
+
+  return { settled: target, remainingDebt: remaining };
+}
+
+// ---------------------------------------------------------------------------
 // Retraits (laveur / station) — décompte + écriture WITHDRAWAL.
 // ---------------------------------------------------------------------------
 

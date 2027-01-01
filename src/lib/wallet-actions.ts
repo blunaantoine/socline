@@ -9,7 +9,7 @@
 
 import { db } from '@/lib/db';
 import { notify } from '@/lib/notify';
-import { recordWasherWithdrawal } from '@/lib/provider-ledger';
+import { recordWasherWithdrawal, recordStationWithdrawal } from '@/lib/provider-ledger';
 
 type DepositAction = 'validate' | 'reject';
 type WithdrawalAction = 'approve' | 'reject';
@@ -289,6 +289,153 @@ export async function processWithdrawal(
     }
   } catch (error) {
     console.warn('[WalletActions] withdrawal notification failed:', error);
+  }
+
+  return { ok: true, code: 'OK' };
+}
+
+// ---------------------------------------------------------------------------
+// BUG-015 / portefeuille STATION — traitement admin d'une demande de retrait
+// station (même contrat atomique que processWithdrawal laveur) :
+//   · flip conditionnel PENDING → COMPLETED/REJECTED (anti double-clic) ;
+//   · approbation : revalidation serveur de la dette de commission espèces
+//     de la station + décompte par le REGISTRE (écriture WITHDRAWAL
+//     idempotente, débit du solde earningsBalance) ;
+//   · notification de la station APRÈS le commit (in-app + SMS best-effort).
+// ---------------------------------------------------------------------------
+export async function processStationWithdrawal(
+  withdrawalId: string,
+  action: WithdrawalAction
+): Promise<ProcessResult> {
+  let info: { ownerUserId: string; amount: number; balanceAfter: number | null } | null = null;
+
+  try {
+    const outcome = await db.$transaction(async (tx) => {
+      const withdrawal = await tx.stationWithdrawal.findUnique({
+        where: { id: withdrawalId },
+        include: { station: { select: { ownerId: true } } },
+      });
+
+      if (!withdrawal) return { code: 'NOT_FOUND' as const };
+
+      // Flip conditionnel — échoue (count 0) si déjà traitée.
+      const flip = await tx.stationWithdrawal.updateMany({
+        where: { id: withdrawalId, status: 'PENDING' },
+        data:
+          action === 'approve'
+            ? { status: 'COMPLETED', processedAt: new Date() }
+            : { status: 'REJECTED', processedAt: new Date() },
+      });
+
+      if (flip.count === 0) return { code: 'ALREADY_PROCESSED' as const };
+
+      if (action === 'approve') {
+        // Commission espèces impayée → retrait bloqué (parité laveur).
+        const current = await tx.station.findUnique({
+          where: { id: withdrawal.stationId },
+          select: { cashDebt: true },
+        });
+        if (current && current.cashDebt > 0) {
+          throw new Error('COMMISSION_DEBT');
+        }
+
+        // Décompte par le registre (écriture WITHDRAWAL idempotente).
+        const ledgerOk = await recordStationWithdrawal(tx, {
+          stationId: withdrawal.stationId,
+          withdrawalId: withdrawal.id,
+          amount: withdrawal.amount,
+        });
+        if (!ledgerOk) {
+          throw new Error('ALREADY_PROCESSED');
+        }
+
+        const station = await tx.station.findUnique({
+          where: { id: withdrawal.stationId },
+          select: { earningsBalance: true },
+        });
+
+        // Rollback si le solde devenait négatif (retraits concurrents).
+        if (!station || station.earningsBalance < 0) {
+          throw new Error('INSUFFICIENT_EARNINGS');
+        }
+
+        return {
+          code: 'OK' as const,
+          ownerUserId: withdrawal.station.ownerId,
+          amount: withdrawal.amount,
+          balanceAfter: station.earningsBalance,
+        };
+      }
+
+      return {
+        code: 'OK' as const,
+        ownerUserId: withdrawal.station.ownerId,
+        amount: withdrawal.amount,
+        balanceAfter: null,
+      };
+    });
+
+    if (outcome.code !== 'OK') {
+      return { ok: false, code: outcome.code };
+    }
+    info = {
+      ownerUserId: outcome.ownerUserId!,
+      amount: outcome.amount,
+      balanceAfter: outcome.balanceAfter,
+    };
+  } catch (error) {
+    if (error instanceof Error && error.message === 'INSUFFICIENT_EARNINGS') {
+      return {
+        ok: false,
+        code: 'INSUFFICIENT_EARNINGS',
+        error: 'Solde insuffisant sur le portefeuille de la station (déjà retiré ?)',
+      };
+    }
+    if (error instanceof Error && error.message === 'COMMISSION_DEBT') {
+      return {
+        ok: false,
+        code: 'COMMISSION_DEBT',
+        error: 'Commission espèces non réglée par la station : le retrait reste bloqué jusqu\u2019à la régularisation.',
+      };
+    }
+    console.error('[WalletActions] processStationWithdrawal error:', error);
+    return { ok: false, code: 'ERROR', error: 'Erreur lors du traitement du retrait station' };
+  }
+
+  // Notification APRÈS le commit (in-app + SMS best-effort).
+  try {
+    const user = await db.user.findUnique({
+      where: { id: info.ownerUserId },
+      select: { phone: true },
+    });
+    const phone = user?.phone ?? '';
+
+    if (action === 'approve') {
+      await notify({
+        userId: info.ownerUserId,
+        type: 'payment',
+        title: 'Retrait station approuvé',
+        message:
+          info.balanceAfter != null
+            ? `Le retrait de ${fmtXof(info.amount)} de votre station a été approuvé et payé sur votre Mobile Money. Nouveau solde disponible : ${fmtXof(info.balanceAfter)}.`
+            : `Le retrait de ${fmtXof(info.amount)} de votre station a été approuvé et payé sur votre Mobile Money.`,
+        sms: phone
+          ? { phone, text: `Socline: Retrait station de ${fmt(info.amount)} XOF approuve et paye.` }
+          : undefined,
+      });
+    } else {
+      await notify({
+        userId: info.ownerUserId,
+        type: 'payment',
+        title: 'Retrait station refusé',
+        message: `La demande de retrait de ${fmtXof(info.amount)} de votre station a été refusée. Le montant reste sur votre solde.`,
+        sms: phone
+          ? { phone, text: `Socline: Retrait station de ${fmt(info.amount)} XOF refuse. Le montant reste sur votre solde.` }
+          : undefined,
+      });
+    }
+  } catch (error) {
+    console.warn('[WalletActions] station withdrawal notification failed:', error);
   }
 
   return { ok: true, code: 'OK' };
