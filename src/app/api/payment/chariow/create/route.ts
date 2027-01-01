@@ -1,15 +1,24 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/lib/db';
 import { requireAuth } from '@/lib/auth';
-import { getChariowConfig, initiateChariowCheckout } from '@/lib/chariow';
-import { getBaseUrlFromRequest } from '@/lib/payment-settings';
+import { getChariowConfig } from '@/lib/chariow';
 
 export const dynamic = 'force-dynamic';
 
-// POST /api/payment/chariow/create — initie un dépôt via la page de paiement
-// Chariow (ÉVOLUTION-001). Le montant DOIT correspondre à un palier configuré
-// par l'admin (price variant) : l'API Chariow ne supporte pas de montant
-// libre (vérifié sur la documentation officielle).
+// POST /api/payment/chariow/create — enregistre l'intention de recharge
+// « Prix libre » (EVOL-007) et renvoie l'URL de la page produit Chariow où
+// le client paie du montant qu'il a choisi.
+//
+// FAIT VÉRIFIÉ (doc officielle + spec OpenAPI) : POST /v1/checkout n'expose
+// AUCUN champ montant et REJETTE les produits « Prix libre » (422 Pay-what-
+// you-want not supported). Le paiement se fait donc sur la PAGE PRODUIT
+// PUBLIQUE Chariow ; la confirmation officielle revient par le webhook
+// signé « Pulse » (successful.sale) — jamais par le retour du navigateur.
+//
+//   · Le montant saisi est validé contre les limites min/max configurées.
+//   · Un dépôt PENDING est créé (traçabilité + rapprochement webhook par
+//     numéro de téléphone du payeur) ; le solde n'est crédité QU'à la
+//     confirmation serveur (webhook vérifié + double contrôle GET /sales).
 export async function POST(request: NextRequest) {
   const auth = await requireAuth(request);
   if (!auth.authorized || !auth.user) return auth.response!;
@@ -26,20 +35,19 @@ export async function POST(request: NextRequest) {
       return NextResponse.json(
         {
           error:
-            'Chariow n\'est pas configuré (clé API / produit / paliers). L\'administrateur doit compléter la configuration dans le panneau admin.',
+            'Chariow n\'est pas configuré (clé API, secret Pulse, URL du produit). L\'administrateur doit compléter la configuration dans le panneau admin.',
         },
         { status: 503 }
       );
     }
 
-    const variant = config.variants.find((v) => v.amount === amount);
-    if (!variant) {
+    // Limites du montant libre (EVOL-007 §2) — appliquées côté serveur.
+    if (amount < config.minDeposit || amount > config.maxDeposit) {
       return NextResponse.json(
         {
-          error: `Montant non proposé par Chariow. Paliers disponibles : ${config.variants
-            .map((v) => v.amount.toLocaleString('fr-FR'))
-            .join(', ')} XOF.`,
-          variants: config.variants.map((v) => ({ amount: v.amount, label: v.label })),
+          error: `Montant hors limites : entre ${config.minDeposit.toLocaleString('fr-FR')} et ${config.maxDeposit.toLocaleString('fr-FR')} XOF.`,
+          minAmount: config.minDeposit,
+          maxAmount: config.maxDeposit,
         },
         { status: 400 }
       );
@@ -54,8 +62,12 @@ export async function POST(request: NextRequest) {
       create: { userId: user.id },
     });
 
-    // Transaction de dépôt PENDING — créditera le solde uniquement à la
-    // confirmation serveur (webhook signé ou sondage de statut).
+    // Transaction de dépôt PENDING — référence interne pour le suivi ; le
+    // crédit n'aura lieu qu'à la confirmation serveur (webhook signé).
+    const reference = `CHR-${Date.now().toString(36).toUpperCase()}-${Math.random()
+      .toString(36)
+      .slice(2, 6)
+      .toUpperCase()}`;
     const tx = await db.walletTransaction.create({
       data: {
         walletId: wallet.id,
@@ -65,44 +77,22 @@ export async function POST(request: NextRequest) {
         paymentMethod: 'Chariow',
         provider: 'CHARIOW',
         phoneNumber: user.phone,
-        description: `Rechargement Chariow — ${amount.toLocaleString('fr-FR')} XOF`,
+        externalRef: reference,
+        description: `Rechargement Chariow (Prix libre) — ${amount.toLocaleString('fr-FR')} XOF — réf. ${reference}`,
         balanceAfter: wallet.balance,
-      },
-    });
-
-    const baseUrl = getBaseUrlFromRequest(request);
-    const checkout = await initiateChariowCheckout({
-      apiKey: config.apiKey,
-      productId: config.productId,
-      variantId: variant.variantId,
-      // Chariow exige un e-mail : les comptes Socline sont phone-first —
-      // adresse technique dérivée du numéro quand aucun e-mail n'est renseigné.
-      email: user.email || `${user.phone}@socline.app`,
-      firstName: (user.name || 'Client').split(' ')[0],
-      lastName: (user.name || 'Socline').split(' ').slice(1).join(' ') || 'Socline',
-      phone: user.phone,
-      baseUrl,
-      customMetadata: {
-        walletTransactionId: tx.id,
-        userId: user.id,
-        amount: String(amount),
-      },
-    });
-
-    await db.walletTransaction.update({
-      where: { id: tx.id },
-      data: {
-        checkoutUrl: checkout.checkoutUrl,
-        providerSaleId: checkout.saleId,
-        externalRef: checkout.saleId,
       },
     });
 
     return NextResponse.json({
       success: true,
-      checkoutUrl: checkout.checkoutUrl,
-      saleId: checkout.saleId,
+      // Page produit publique Chariow (« Prix libre ») — le client y saisit
+      // et règle son montant ; l'URL de retour est configurée sur le produit
+      // dans le tableau de bord Chariow.
+      redirectUrl: config.productUrl,
       transactionId: tx.id,
+      reference,
+      minAmount: config.minDeposit,
+      maxAmount: config.maxDeposit,
     });
   } catch (error) {
     console.error('Chariow create error:', error);

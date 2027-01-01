@@ -73,12 +73,24 @@ Vérification : `curl -s https://socline.oquitogo.com/api/support/chat -H
 'Content-Type: application/json' -d '{"messages":[{"role":"user","content":"Bonjour"}]}'`
 → doit renvoyer `"reply"`, pas `"notConfigured"`.
 
-## 5. Configurer Chariow (ÉVOL-001) — panneau admin
+## 5. Configurer Chariow (EVOL-007 — « Prix libre ») — panneau admin
 
-Plus → Système de Paiement → **Chariow** : suivre les 5 étapes documentées
-dans l'interface (produit + clé `sk_…`, paliers = variantes de prix, webhook
-Pulse `successful.sale` + secret `whsec_…`). Tant que ce n'est pas fait,
-Chariow apparaît « Non configuré » et l'ancien système reste utilisable.
+Plus → Système de Paiement → **Chariow** : configuration minimale, adaptée au
+produit « Rechargement portefeuille Socline » configuré en **Prix libre** sur
+Chariow (l'API de checkout ne transmet pas de montant pour ces produits —
+vérifié sur la spec OpenAPI officielle : le client paie sur la page produit).
+
+1. **URL publique du produit** (page Chariow où le client saisit et règle son montant).
+2. **Clé API** `sk_…` (vérification serveur des ventes — GET /v1/sales).
+3. **Secret Pulse** `whsec_…` (signature du webhook `successful.sale`).
+4. **Limites min/max** du montant libre (défaut 500 – 500 000 XOF).
+5. Dans le produit Chariow, régler l'**URL de redirection** (après achat) sur
+   `https://socline.oquitogo.com/?chariow=return`.
+
+Le portefeuille est crédité du montant **réellement payé** après confirmation
+du webhook signé (HMAC-SHA256) + double contrôle serveur — jamais au retour
+du navigateur. Tant que ce n'est pas configuré, Chariow apparaît « Non
+configuré » et l'ancien système reste utilisable.
 
 ## 6. Retour arrière (rollback)
 
@@ -113,9 +125,11 @@ bun run test-ledger.ts        # BUG-006/007 : registre, YTRDR, anti-doublon
 bun run test-campagne2.ts     # BUG-004/005/009/010, ÉVOL-002/003/004/005, gardes Chariow
 bun run test-refunds.ts       # Règle 2026-12 : remboursements (espèces jamais remboursées,
                               # validation admin obligatoire, anti-double)
+bun run test-chariow.ts       # EVOL-007 : Chariow « Prix libre » (limites, webhook signé,
+                              # rapprochement, anti-double, pulses de test)
 bun run scripts/audit-finances.ts   # rapprochement (lecture seule)
 ```
 
-Critère de succès : `🎉 TOUS LES TESTS PASSENT` sur les trois suites, 0 anomalie
+Critère de succès : `🎉 TOUS LES TESTS PASSENT` sur les quatre suites, 0 anomalie
 inattendue à l'audit (le compte démo « Laveur Test » du seed — 20 000 XOF
 fictifs — est signalé « données de démonstration » : c'est attendu).

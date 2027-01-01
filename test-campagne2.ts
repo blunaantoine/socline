@@ -132,7 +132,7 @@ async function main() {
   check('suppression admin', r.data?.success === true);
 
   // ---------- Chariow : gardes de configuration ----------
-  console.log('— ÉVOL-001 : gardes Chariow');
+  console.log('— EVOL-007 : gardes Chariow');
   r = await api('POST', '/api/payment/chariow/create', client, { amount: 5000 });
   check('non configuré → 503 clair (pas de crash)', r.status === 503 || r.status === 400, `HTTP ${r.status} : ${String(r.data?.error).slice(0, 60)}`);
 

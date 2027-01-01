@@ -43,11 +43,26 @@ export const SETTING_KEYS = {
   paydunyaToken: 'paydunya_token',
   paydunyaStoreName: 'paydunya_store_name',
   // ÉVOLUTION-001 — Chariow (checkout produit + webhook signé « Pulse »)
+  // EVOL-007 — Chariow « Prix libre » : configuration MINIMALE vérifiée sur
+  // la doc officielle (chariow.dev + OpenAPI) :
+  //   · l'API checkout (POST /v1/checkout) N'EXPOSE AUCUN champ montant et
+  //     REJETTE les produits « Prix libre » (422 Pay-what-you-want not
+  //     supported) → le client paie sur la PAGE PRODUIT publique Chariow,
+  //     où il saisit lui-même son montant ;
+  //   · la confirmation officielle = webhook « Pulse » signé HMAC-SHA256
+  //     (secret whsec_… par Pulse) + vérification serveur GET /v1/sales/{id}
+  //     (clé API sk_…).
   chariowApiKey: 'chariow_api_key',
   chariowPulseSecret: 'chariow_pulse_secret',
-  chariowProductId: 'chariow_product_id',
-  chariowVariants: 'chariow_variants', // JSON [{amount, variantId, label?}]
+  chariowProductUrl: 'chariow_product_url', // page produit publique (Prix libre)
+  chariowMinDeposit: 'chariow_min_deposit', // limite basse du montant libre (XOF)
+  chariowMaxDeposit: 'chariow_max_deposit', // limite haute du montant libre (XOF)
 } as const;
+
+// Limites par défaut du montant libre Chariow (XOF) — l'admin peut les
+// ajuster dans le panneau de configuration.
+export const CHAROW_DEFAULT_MIN_DEPOSIT = 500;
+export const CHAROW_DEFAULT_MAX_DEPOSIT = 500000;
 
 // Lire une setting (retourne null si absente)
 async function readSetting(key: string): Promise<string | null> {
@@ -112,10 +127,17 @@ export async function getPaymentConfig(): Promise<PaymentConfig> {
     ]);
   const chariowValues = await readSettingValues([
     SETTING_KEYS.chariowApiKey,
-    SETTING_KEYS.chariowProductId,
+    SETTING_KEYS.chariowPulseSecret,
+    SETTING_KEYS.chariowProductUrl,
   ]);
+  // EVOL-007 — Chariow est « configuré » quand les 3 paramètres réellement
+  // nécessaires sont présents : clé API (vérification serveur des ventes),
+  // secret Pulse (signature du webhook) et URL publique du produit Prix
+  // libre (redirection du client).
   const chariowConfigured = Boolean(
-    chariowValues[SETTING_KEYS.chariowApiKey] && chariowValues[SETTING_KEYS.chariowProductId]
+    chariowValues[SETTING_KEYS.chariowApiKey] &&
+      chariowValues[SETTING_KEYS.chariowPulseSecret] &&
+      chariowValues[SETTING_KEYS.chariowProductUrl]
   );
 
   const paydunya: PaydunyaCredentials = {
@@ -153,8 +175,9 @@ export async function setPaymentConfig(input: {
   chariow?: {
     apiKey?: string;
     pulseSecret?: string;
-    productId?: string;
-    variants?: unknown; // [{amount, variantId, label?}] — sérialisé en JSON
+    productUrl?: string;
+    minDeposit?: number;
+    maxDeposit?: number;
   };
 }): Promise<void> {
   if (input.provider) {
@@ -165,8 +188,9 @@ export async function setPaymentConfig(input: {
     );
   }
 
-  // ÉVOLUTION-001 — configuration Chariow (clés masquées : on n'écrase que
-  // si une valeur réelle non vide est envoyée).
+  // EVOL-007 — configuration Chariow « Prix libre » : seuls les paramètres
+  // réellement nécessaires (clés masquées : on n'écrase que si une valeur
+  // réelle non vide est envoyée).
   const c = input.chariow;
   if (c) {
     if (typeof c.apiKey === 'string' && c.apiKey.trim() && !c.apiKey.includes('••••')) {
@@ -175,19 +199,14 @@ export async function setPaymentConfig(input: {
     if (typeof c.pulseSecret === 'string' && c.pulseSecret.trim() && !c.pulseSecret.includes('••••')) {
       await writeSetting(SETTING_KEYS.chariowPulseSecret, c.pulseSecret.trim(), 'Secret de signature du webhook Chariow (whsec_…)');
     }
-    if (typeof c.productId === 'string' && c.productId.trim()) {
-      await writeSetting(SETTING_KEYS.chariowProductId, c.productId.trim(), 'Identifiant du produit dépôt Chariow');
+    if (typeof c.productUrl === 'string') {
+      await writeSetting(SETTING_KEYS.chariowProductUrl, c.productUrl.trim(), 'URL publique du produit Chariow « Rechargement » (Prix libre)');
     }
-    if (Array.isArray(c.variants)) {
-      const clean = c.variants
-        .filter((v): v is { amount: number; variantId: string; label?: string } =>
-          v && Number.isFinite(Number((v as any).amount)) && typeof (v as any).variantId === 'string')
-        .map((v) => ({
-          amount: Math.round(Number(v.amount)),
-          variantId: String(v.variantId),
-          ...(typeof v.label === 'string' ? { label: v.label } : {}),
-        }));
-      await writeSetting(SETTING_KEYS.chariowVariants, JSON.stringify(clean), 'Paliers de dépôt Chariow (price variants) — JSON');
+    if (Number.isFinite(Number(c.minDeposit)) && Number(c.minDeposit) > 0) {
+      await writeSetting(SETTING_KEYS.chariowMinDeposit, String(Math.round(Number(c.minDeposit))), 'Montant minimal de recharge Chariow (XOF)');
+    }
+    if (Number.isFinite(Number(c.maxDeposit)) && Number(c.maxDeposit) > 0) {
+      await writeSetting(SETTING_KEYS.chariowMaxDeposit, String(Math.round(Number(c.maxDeposit))), 'Montant maximal de recharge Chariow (XOF)');
     }
   }
 

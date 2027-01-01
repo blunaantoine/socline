@@ -20,7 +20,8 @@ export async function GET(request: NextRequest) {
   try {
     const config = await getPaymentConfig();
 
-    // ÉVOL-001 — configuration Chariow pour le panneau admin (clés masquées).
+    // EVOL-007 — configuration Chariow « Prix libre » pour le panneau admin
+    // (clés masquées ; seuls les paramètres réellement nécessaires).
     const chariow = await getChariowConfig().catch(() => null);
     return NextResponse.json({
       success: true,
@@ -32,8 +33,9 @@ export async function GET(request: NextRequest) {
         pulseSecret: maskSecret(chariow?.pulseSecret || ''),
         hasApiKey: Boolean(chariow?.apiKey),
         hasPulseSecret: Boolean(chariow?.pulseSecret),
-        productId: chariow?.productId || '',
-        variants: chariow?.variants || [],
+        productUrl: chariow?.productUrl || '',
+        minDeposit: chariow?.minDeposit ?? 500,
+        maxDeposit: chariow?.maxDeposit ?? 500000,
       },
       paydunya: {
         mode: config.paydunya.mode,

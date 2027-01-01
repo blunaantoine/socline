@@ -2876,11 +2876,18 @@ function AdminPaymentSystem() {
   const [isSaving, setIsSaving] = useState(false);
   const [provider, setProvider] = useState<'MIXX_USSD' | 'PAYDUNYA' | 'CHARIOW'>('MIXX_USSD');
   const [paydunyaConfigured, setPaydunyaConfigured] = useState(false);
-  // ÉVOL-001 — configuration Chariow (clé API, secret Pulse, produit, paliers)
+  // EVOL-007 — configuration Chariow « Prix libre » : uniquement les
+  // paramètres réellement nécessaires (clé API, secret Pulse, URL du produit,
+  // limites du montant libre). Plus de paliers ni de variantes.
   const [chariowConfigured, setChariowConfigured] = useState(false);
-  const [chariowForm, setChariowForm] = useState({ apiKey: '', pulseSecret: '', productId: '' });
+  const [chariowForm, setChariowForm] = useState({
+    apiKey: '',
+    pulseSecret: '',
+    productUrl: '',
+    minDeposit: '500',
+    maxDeposit: '500000',
+  });
   const [hasChariowKeys, setHasChariowKeys] = useState({ apiKey: false, pulseSecret: false });
-  const [chariowVariants, setChariowVariants] = useState<{ amount: string; variantId: string; label: string }[]>([]);
   const [form, setForm] = useState({
     mode: 'test',
     storeName: 'Socline',
@@ -2904,19 +2911,14 @@ function AdminPaymentSystem() {
           setChariowForm({
             apiKey: data.chariow.apiKey || '',
             pulseSecret: data.chariow.pulseSecret || '',
-            productId: data.chariow.productId || '',
+            productUrl: data.chariow.productUrl || '',
+            minDeposit: String(data.chariow.minDeposit ?? 500),
+            maxDeposit: String(data.chariow.maxDeposit ?? 500000),
           });
           setHasChariowKeys({
             apiKey: Boolean(data.chariow.hasApiKey),
             pulseSecret: Boolean(data.chariow.hasPulseSecret),
           });
-          setChariowVariants(
-            (data.chariow.variants || []).map((v: any) => ({
-              amount: String(v.amount ?? ''),
-              variantId: String(v.variantId ?? ''),
-              label: String(v.label ?? ''),
-            }))
-          );
         }
         setForm({
           mode: data.paydunya.mode,
@@ -2957,15 +2959,14 @@ function AdminPaymentSystem() {
             privateKey: form.privateKey,
             token: form.token,
           },
-          // ÉVOL-001 — Chariow : les champs masqués non modifiés ne sont pas
+          // EVOL-007 — Chariow : les champs masqués non modifiés ne sont pas
           // renvoyés (la clé en base est conservée côté serveur).
           chariow: {
             apiKey: chariowForm.apiKey.includes('••••') ? undefined : chariowForm.apiKey,
             pulseSecret: chariowForm.pulseSecret.includes('••••') ? undefined : chariowForm.pulseSecret,
-            productId: chariowForm.productId,
-            variants: chariowVariants
-              .filter((v) => v.amount && v.variantId)
-              .map((v) => ({ amount: parseInt(v.amount) || 0, variantId: v.variantId, label: v.label || undefined })),
+            productUrl: chariowForm.productUrl,
+            minDeposit: parseInt(chariowForm.minDeposit) || undefined,
+            maxDeposit: parseInt(chariowForm.maxDeposit) || undefined,
           },
         }),
       });
@@ -3012,8 +3013,8 @@ function AdminPaymentSystem() {
     },
     {
       id: 'CHARIOW' as const,
-      name: 'Chariow (nouveau)',
-      description: 'Le client paie sur la page Chariow. Confirmation serveur par webhook signé (Pulse) — paliers de dépôt prédéfinis.',
+      name: 'Chariow (Prix libre)',
+      description: 'Le client choisit son montant et paie sur la page produit Chariow. Confirmation serveur par webhook signé (Pulse).',
       icon: CreditCard,
       color: '#7C4DFF',
       ready: chariowConfigured,
@@ -3217,13 +3218,12 @@ function AdminPaymentSystem() {
             </div>
 
             <div className="bg-brand-wash border border-line rounded-lg p-3 space-y-2">
-              <p className="text-xs font-semibold text-brand-ink">Comment configurer Chariow (5 étapes)</p>
+              <p className="text-xs font-semibold text-brand-ink">Comment configurer Chariow « Prix libre » (4 étapes)</p>
               <ol className="text-xs text-brand-ink list-decimal list-inside space-y-1">
-                <li>Créez un compte sur <b>chariow.com</b> puis un <b>produit</b> « Rechargement portefeuille Socline » (type : paiement unique).</li>
-                <li>Créez une <b>clé API</b> (app.chariow.com → Settings → API Keys) : elle commence par <code>sk_</code>. Collez-la ci-dessous.</li>
-                <li>Dans le produit, créez des <b>variantes de prix</b> (ex. 1 000 / 2 000 / 5 000 / 10 000 XOF) et reportez leurs identifiants dans les « Paliers de dépôt » ci-dessous. <b>L&apos;API Chariow ne permet pas un montant libre</b> : le client choisit parmi ces paliers.</li>
+                <li>Sur <b>chariow.com</b>, votre produit « Rechargement portefeuille Socline » est configuré en <b>Prix libre</b> : le client y saisit lui-même son montant. Copiez l&apos;<b>URL publique de la page produit</b> ci-dessous.</li>
+                <li>Créez une <b>clé API</b> (app.chariow.com → Settings → API Keys) : elle commence par <code>sk_</code>. Elle sert à la vérification serveur des ventes. Collez-la ci-dessous.</li>
                 <li>Dans <b>Automations → Pulses → Add Pulse</b>, collez l&apos;URL webhook ci-dessous, abonnez l&apos;événement <code>successful.sale</code>, puis copiez le <b>secret de signature</b> (<code>whsec_…</code>, onglet Overview) dans le champ « Secret Pulse ».</li>
-                <li>Enregistrez, puis testez un dépôt d&apos;un palier avec un vrai compte.</li>
+                <li>Dans le produit Chariow, réglez l&apos;<b>URL de redirection</b> (après achat) sur l&apos;URL de retour ci-dessous, puis enregistrez et testez avec un petit montant réel.</li>
               </ol>
               <div className="flex items-center gap-2">
                 <code className="flex-1 min-w-0 text-xs text-brand-ink bg-white border border-line rounded px-2 py-1.5 break-all">
@@ -3244,11 +3244,32 @@ function AdminPaymentSystem() {
                   Copier
                 </button>
               </div>
+              <div className="flex items-center gap-2">
+                <code className="flex-1 min-w-0 text-xs text-brand-ink bg-white border border-line rounded px-2 py-1.5 break-all">
+                  https://socline.oquitogo.com/?chariow=return
+                </code>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const url = 'https://socline.oquitogo.com/?chariow=return';
+                    navigator.clipboard?.writeText(url).then(
+                      () => toast.success('URL de retour copiée'),
+                      () => toast.error('Copie impossible — copiez l\'URL manuellement')
+                    );
+                  }}
+                  className="flex-shrink-0 flex items-center gap-1 text-xs font-medium text-white bg-brand-ink-strong hover:bg-brand-ink-strong rounded px-2.5 py-1.5"
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                  Copier
+                </button>
+              </div>
               <p className="text-[11px] text-brand-ink">
-                ⚠️ Limitations vérifiées sur la documentation officielle Chariow : pas d&apos;API de <b>reversement</b>
-                (les retraits laveurs/stations restent traités par l&apos;admin) et pas de mode test public — validez chaque
-                palier avec un petit montant réel. La confirmation passe par le webhook signé (HMAC-SHA256) ; un sondage
-                de statut sert de filet de sécurité au retour du client.
+                ⚠️ Faits vérifiés sur la documentation officielle Chariow (chariow.dev) : l&apos;API de checkout ne
+                transmet <b>pas de montant libre</b> (produits « Prix libre » exclus) — le client paie donc sur la page
+                produit, et la confirmation officielle passe par le <b>webhook signé</b> (HMAC-SHA256) avec double
+                contrôle serveur de chaque vente. Le retour du navigateur n&apos;est jamais une preuve de paiement.
+                Pas d&apos;API de <b>reversement</b> : les retraits laveurs/stations restent traités par l&apos;admin,
+                et il n&apos;y a pas de mode test public — validez avec un petit montant réel.
               </p>
             </div>
 
@@ -3271,60 +3292,39 @@ function AdminPaymentSystem() {
             </div>
 
             <div className="space-y-2">
-              <Label>Identifiant du produit « Rechargement » (product_id)</Label>
+              <Label>URL publique du produit « Rechargement » (Prix libre)</Label>
               <Input
-                value={chariowForm.productId}
-                onChange={(e) => setChariowForm((prev) => ({ ...prev, productId: e.target.value }))}
-                placeholder="prd_…"
+                value={chariowForm.productUrl}
+                onChange={(e) => setChariowForm((prev) => ({ ...prev, productUrl: e.target.value }))}
+                placeholder="https://chariow.com/… (page produit où le client paie)"
               />
             </div>
 
-            <div className="space-y-2">
-              <Label>Paliers de dépôt (variantes de prix Chariow)</Label>
-              {chariowVariants.length === 0 && (
-                <p className="text-xs text-soft">Aucun palier — ajoutez au moins un palier pour permettre les rechargements.</p>
-              )}
+            <div className="grid grid-cols-2 gap-3">
               <div className="space-y-2">
-                {chariowVariants.map((v, i) => (
-                  <div key={i} className="flex gap-2 items-center">
-                    <Input
-                      type="number"
-                      value={v.amount}
-                      onChange={(e) => setChariowVariants((prev) => prev.map((r, j) => (j === i ? { ...r, amount: e.target.value } : r)))}
-                      placeholder="Montant (XOF)"
-                      className="w-32"
-                    />
-                    <Input
-                      value={v.variantId}
-                      onChange={(e) => setChariowVariants((prev) => prev.map((r, j) => (j === i ? { ...r, variantId: e.target.value } : r)))}
-                      placeholder="ID variante (ex. prc_…)"
-                      className="flex-1"
-                    />
-                    <Input
-                      value={v.label}
-                      onChange={(e) => setChariowVariants((prev) => prev.map((r, j) => (j === i ? { ...r, label: e.target.value } : r)))}
-                      placeholder="Libellé (facultatif)"
-                      className="w-36"
-                    />
-                    <button
-                      type="button"
-                      aria-label="Retirer ce palier"
-                      onClick={() => setChariowVariants((prev) => prev.filter((_, j) => j !== i))}
-                      className="p-2 text-red-500 hover:bg-red-50 rounded-full"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  </div>
-                ))}
+                <Label>Montant minimal (XOF)</Label>
+                <Input
+                  type="number"
+                  value={chariowForm.minDeposit}
+                  onChange={(e) => setChariowForm((prev) => ({ ...prev, minDeposit: e.target.value }))}
+                  placeholder="500"
+                />
               </div>
-              <Button
-                variant="outline"
-                className="w-full"
-                onClick={() => setChariowVariants((prev) => [...prev, { amount: '', variantId: '', label: '' }])}
-              >
-                <Plus className="w-4 h-4 mr-1" /> Ajouter un palier
-              </Button>
+              <div className="space-y-2">
+                <Label>Montant maximal (XOF)</Label>
+                <Input
+                  type="number"
+                  value={chariowForm.maxDeposit}
+                  onChange={(e) => setChariowForm((prev) => ({ ...prev, maxDeposit: e.target.value }))}
+                  placeholder="500000"
+                />
+              </div>
             </div>
+            <p className="text-xs text-soft">
+              Le client choisit librement son montant de recharge entre ces deux limites — l&apos;API Chariow ne
+              transmettant pas de montant pour un produit « Prix libre », le paiement a lieu sur la page produit et le
+              portefeuille est crédité du montant <b>réellement payé</b> après confirmation du webhook signé.
+            </p>
           </CardContent>
         </Card>
       )}

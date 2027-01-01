@@ -516,7 +516,8 @@ export function WalletScreen({ onBack }: { onBack?: () => void }) {
 
     setIsProcessing(true);
     try {
-      // ÉVOLUTION-001 : Chariow remplace PayDunya quand il est le système actif.
+      // EVOL-007 : Chariow (produit « Prix libre ») remplace PayDunya quand
+      // il est le système actif — le client paie sur la PAGE PRODUIT Chariow.
       const isChariow = paymentConfig?.provider === 'CHARIOW';
       const res = await fetch(isChariow ? '/api/payment/chariow/create' : '/api/payment/paydunya/create', {
         method: 'POST',
@@ -527,19 +528,25 @@ export function WalletScreen({ onBack }: { onBack?: () => void }) {
       const data = await parseJsonResponse<any>(res);
       if (!data) return;
 
-      if (data.success && data.checkoutUrl) {
+      // Chariow : redirectUrl = page produit publique ; PayDunya : checkoutUrl.
+      const targetUrl = isChariow ? data.redirectUrl : data.checkoutUrl;
+      if (data.success && targetUrl) {
         if (isChariow && data.transactionId) {
           try { sessionStorage.setItem('socline-chariow-tx', data.transactionId); } catch {}
         }
-        toast.info('Redirection vers la page de paiement PayDunya…');
-        // Redirection vers le checkout PayDunya — à son retour, le poller
+        toast.info(
+          isChariow
+            ? 'Redirection vers la page de paiement Chariow…'
+            : 'Redirection vers la page de paiement PayDunya…'
+        );
+        // Redirection vers la page de paiement — à son retour, le poller
         // détecte automatiquement la confirmation et crédite le solde.
-        window.location.href = data.checkoutUrl;
+        window.location.href = targetUrl;
       } else {
-        toast.error(data.error || 'Erreur lors de la création du paiement PayDunya');
+        toast.error(data.error || 'Erreur lors de la création du paiement');
       }
     } catch (error) {
-      toast.error('Erreur lors de la création du paiement PayDunya');
+      toast.error('Erreur lors de la création du paiement');
     } finally {
       setIsProcessing(false);
     }
@@ -949,7 +956,7 @@ export function WalletScreen({ onBack }: { onBack?: () => void }) {
               </div>
             )}
 
-            {/* Step: PayDunya — paiement en ligne (redirection checkout) */}
+            {/* Step: PayDunya / Chariow — paiement en ligne (redirection) */}
             {deposit.step === 'paydunya' && (
               <div className="space-y-3">
                 <div className="bg-brand-wash rounded-btn p-4">
@@ -966,17 +973,30 @@ export function WalletScreen({ onBack }: { onBack?: () => void }) {
                   <div className="flex gap-2">
                     <CreditCard className="w-4 h-4 text-brand-ink flex-shrink-0 mt-0.5" />
                     <div>
-                      <p className="font-semibold text-ink text-body">Paiement sécurisé PayDunya</p>
-                      <p className="text-detail text-soft mt-1">
-                        1. Appuyez sur « Payer » : vous êtes redirigé vers la page de paiement PayDunya<br/>
-                        2. Choisissez votre moyen de paiement (T-Money, Moov Money, Wave…)<br/>
-                        3. Votre solde est crédité automatiquement dès la confirmation
-                      </p>
+                      {paymentConfig?.provider === 'CHARIOW' ? (
+                        <>
+                          <p className="font-semibold text-ink text-body">Paiement sécurisé Chariow</p>
+                          <p className="text-detail text-soft mt-1">
+                            1. Appuyez sur « Payer » : vous êtes redirigé vers la page Chariow<br/>
+                            2. Saisissez votre montant et payez par Mobile Money (Flooz, Mixx…)<br/>
+                            3. Votre solde est crédité automatiquement dès la confirmation serveur
+                          </p>
+                        </>
+                      ) : (
+                        <>
+                          <p className="font-semibold text-ink text-body">Paiement sécurisé PayDunya</p>
+                          <p className="text-detail text-soft mt-1">
+                            1. Appuyez sur « Payer » : vous êtes redirigé vers la page de paiement PayDunya<br/>
+                            2. Choisissez votre moyen de paiement (T-Money, Moov Money, Wave…)<br/>
+                            3. Votre solde est crédité automatiquement dès la confirmation
+                          </p>
+                        </>
+                      )}
                     </div>
                   </div>
                 </div>
 
-                {/* Bouton Payer — redirige vers la page de paiement PayDunya */}
+                {/* Bouton Payer — redirige vers la page de paiement en ligne */}
                 <Button
                   onClick={handlePaydunyaPayment}
                   disabled={isProcessing}
