@@ -2875,6 +2875,15 @@ function AdminPaymentSystem() {
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [provider, setProvider] = useState<'MIXX_USSD' | 'PAYDUNYA' | 'CHARIOW'>('MIXX_USSD');
+  // BUG-014 — activation MULTIPLE : chaque moyen peut être activé
+  // indépendamment ; le client choisit librement parmi les activés ET
+  // configurés. Un moyen activé mais non configuré est signalé ici et
+  // masqué aux clients jusqu'à sa configuration.
+  const [enabledProviders, setEnabledProviders] = useState<Record<'MIXX_USSD' | 'PAYDUNYA' | 'CHARIOW', boolean>>({
+    MIXX_USSD: true,
+    PAYDUNYA: false,
+    CHARIOW: false,
+  });
   const [paydunyaConfigured, setPaydunyaConfigured] = useState(false);
   // EVOL-007 — configuration Chariow « Prix libre » : uniquement les
   // paramètres réellement nécessaires (clé API, secret Pulse, URL du produit,
@@ -2905,6 +2914,15 @@ function AdminPaymentSystem() {
       if (!data) return;
       if (data.success) {
         setProvider(data.provider);
+        // BUG-014 — liste des moyens ACTIVÉS (multi-activation).
+        if (Array.isArray(data.providers)) {
+          const enabled = data.providers.map((p: any) => p.id);
+          setEnabledProviders({
+            MIXX_USSD: enabled.includes('MIXX_USSD'),
+            PAYDUNYA: enabled.includes('PAYDUNYA'),
+            CHARIOW: enabled.includes('CHARIOW'),
+          });
+        }
         setPaydunyaConfigured(data.paydunyaConfigured);
         if (typeof data.chariowConfigured === 'boolean') setChariowConfigured(data.chariowConfigured);
         if (data.chariow) {
@@ -2951,7 +2969,10 @@ function AdminPaymentSystem() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          provider,
+          // BUG-014 — multi-activation : liste des moyens à proposer aux
+          // clients (dynamique côté interface client, rien de codé en dur).
+          providers: (Object.keys(enabledProviders) as Array<'MIXX_USSD' | 'PAYDUNYA' | 'CHARIOW'>)
+            .filter((id) => enabledProviders[id]),
           paydunya: {
             mode: form.mode,
             storeName: form.storeName,
@@ -3024,21 +3045,26 @@ function AdminPaymentSystem() {
   return (
     <div className="space-y-4 pb-24">
       <p className="text-sm text-soft">
-        Choisissez le système de paiement affiché aux clients pour recharger leur portefeuille.
+        Activez un ou plusieurs moyens de paiement : le client choisit librement parmi les moyens
+        activés <b>et</b> configurés lors de la recharge. Tout moyen activé apparaît automatiquement
+        dans l'application — sans modification du code.
       </p>
 
-      {/* Sélecteur du système actif */}
+      {/* BUG-014 — activation MULTIPLE : chaque moyen est activé/désactivé
+          indépendamment (interrupteur). Statut affiché clairement :
+          disponible aux clients / activé mais non configuré (masqué aux
+          clients) / désactivé. */}
       <div className="space-y-3">
         {systems.map((sys) => {
-          const isActive = provider === sys.id;
+          const isEnabled = enabledProviders[sys.id];
+          const isReady = sys.ready;
           return (
-            <button
+            <div
               key={sys.id}
-              onClick={() => setProvider(sys.id)}
-              className={`w-full text-left p-4 rounded-xl border-2 transition-all ${
-                isActive
+              className={`w-full p-4 rounded-xl border-2 transition-all ${
+                isEnabled
                   ? 'border-brand-ink bg-brand-wash'
-                  : 'border-line bg-white hover:border-line'
+                  : 'border-line bg-white'
               }`}
             >
               <div className="flex items-center gap-3">
@@ -3050,28 +3076,33 @@ function AdminPaymentSystem() {
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-2 flex-wrap">
                     <span className="font-semibold text-ink">{sys.name}</span>
-                    {isActive ? (
-                      <Badge className="bg-success/10 text-success border-success/30">Actif</Badge>
-                    ) : null}
-                    {!sys.ready ? (
-                      <Badge className="bg-red-50 text-red-700 border-red-200">Non configuré</Badge>
-                    ) : null}
+                    {isEnabled && isReady ? (
+                      <Badge className="bg-success/10 text-success border-success/30">Disponible aux clients</Badge>
+                    ) : isEnabled && !isReady ? (
+                      <Badge className="bg-amber-50 text-amber-700 border-amber-200">
+                        Activé — configuration incomplète (masqué aux clients)
+                      </Badge>
+                    ) : (
+                      <Badge className="bg-gray-100 text-gray-600 border-gray-200">Désactivé</Badge>
+                    )}
                   </div>
                   <p className="text-xs text-soft mt-1">{sys.description}</p>
                 </div>
-                <div
-                  className={`w-5 h-5 rounded-full border-2 flex-shrink-0 ${
-                    isActive ? 'border-brand-ink bg-brand-ink' : 'border-line'
-                  }`}
+                <Switch
+                  checked={isEnabled}
+                  onCheckedChange={(checked) =>
+                    setEnabledProviders((prev) => ({ ...prev, [sys.id]: checked }))
+                  }
+                  aria-label={`Activer ${sys.name}`}
                 />
               </div>
-            </button>
+            </div>
           );
         })}
       </div>
 
       {/* Configuration PayDunya (affichée si PayDunya sélectionné) */}
-      {provider === 'PAYDUNYA' && (
+      {enabledProviders.PAYDUNYA && (
         <Card className="border border-line shadow-none py-0 gap-0">
           <CardContent className="p-4 space-y-4">
             <div className="flex items-center justify-between">
@@ -3198,7 +3229,7 @@ function AdminPaymentSystem() {
       )}
 
       {/* Configuration Chariow (ÉVOL-001 — affichée si Chariow sélectionné) */}
-      {provider === 'CHARIOW' && (
+      {enabledProviders.CHARIOW && (
         <Card className="border border-line shadow-none py-0 gap-0">
           <CardContent className="p-4 space-y-4">
             <div className="flex items-center justify-between">

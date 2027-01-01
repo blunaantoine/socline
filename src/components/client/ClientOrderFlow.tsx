@@ -1210,9 +1210,11 @@ export function ClientOrderFlow({
               </div>
             )}
 
-            {/* ÉVOLUTION-004 : carrousel de prestations à l'étape de paiement —
-                administrable, n'entrave jamais la finalisation du paiement. */}
-            <ContentCarousel slot="PAYMENT_STEP" />
+            {/* CORRECTION PUBLICITÉ 2027-01 : GRANDES bannières horizontales à
+                l'étape de paiement (slot PAYMENT_STEP) — mêmes dimensions,
+                comportement et responsive que l'accueil ; administrées depuis
+                Plus → Contenus & Publicités ; invisible sans slide publiée. */}
+            <MediaCarousel slot="PAYMENT_STEP" adminOnly />
 
             {/* Récapitulatif */}
             <div className={`p-4 ${CARD_CLASSES}`}>

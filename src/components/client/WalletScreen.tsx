@@ -124,18 +124,32 @@ const AMOUNT_OPTIONS = [
   { value: 50000, label: '50 000 F' },
 ];
 
-type DepositStep = 'amount' | 'operator' | 'phone' | 'ussd' | 'confirm' | 'paydunya';
+type PaymentMethodId = 'MIXX_USSD' | 'PAYDUNYA' | 'CHARIOW';
 
-// Système de paiement actif (choisi par l'admin) — détermine le flux de dépôt
+type DepositStep = 'method' | 'amount' | 'operator' | 'phone' | 'ussd' | 'confirm' | 'paydunya';
+
+// BUG-014 — moyens de paiement ACTIVÉS par l'admin (liste dynamique : tout
+// nouveau moyen activé apparaît ici automatiquement, rien n'est codé en dur).
+interface PaymentMethodInfo {
+  id: PaymentMethodId;
+  name: string;
+  description: string;
+  status: string; // « Disponible » — les indisponibles sont masqués (API)
+}
+
 interface PaymentConfigData {
-  provider: 'MIXX_USSD' | 'PAYDUNYA' | 'CHARIOW';
-  chariowConfigured?: boolean;
+  /** Fournisseur principal (premier activé) — compatibilité. */
+  provider: PaymentMethodId;
+  /** Moyens disponibles proposés au client (activés + configurés). */
+  providers: PaymentMethodInfo[];
   paydunyaConfigured: boolean;
   paydunyaStoreName?: string;
 }
 
 interface DepositState {
   step: DepositStep;
+  /** Moyen de paiement choisi par le client (BUG-014). */
+  method: PaymentMethodId | '';
   amount: number;
   operatorId: string;
   phoneNumber: string;
@@ -222,7 +236,8 @@ export function WalletScreen({ onBack }: { onBack?: () => void }) {
   // le bouton « Payer » lance directement le composeur avec le code prérempli (tel:).
   
   const [deposit, setDeposit] = useState<DepositState>({
-    step: 'amount',
+    step: 'method',
+    method: '',
     amount: 0,
     operatorId: '',
     phoneNumber: '',
@@ -274,7 +289,8 @@ export function WalletScreen({ onBack }: { onBack?: () => void }) {
     }
   };
 
-  // Fetch payment system config (admin's choice: Mixx USSD or PayDunya)
+  // Fetch payment system config (BUG-014 : liste DYNAMIQUE des moyens
+  // activés par l'admin — le client choisit librement parmi les disponibles).
   const fetchPaymentConfig = async () => {
     try {
       const res = await fetch('/api/payment/config');
@@ -282,11 +298,22 @@ export function WalletScreen({ onBack }: { onBack?: () => void }) {
       if (!data) return;
 
       if (data.success) {
+        const providers: PaymentMethodInfo[] = Array.isArray(data.providers) ? data.providers : [];
         setPaymentConfig({
           provider: data.provider,
+          providers,
           paydunyaConfigured: Boolean(data.paydunyaConfigured),
           paydunyaStoreName: data.paydunyaStoreName,
         });
+        // Un seul moyen disponible → présélection automatique (l'étape de
+        // choix est sautée, comportement identique à l'ancien flux unique).
+        if (providers.length === 1) {
+          setDeposit((prev) =>
+            prev.step === 'method'
+              ? { ...prev, method: providers[0].id, step: 'amount' }
+              : { ...prev, method: providers[0].id }
+          );
+        }
       }
     } catch (error) {
       console.error('Error fetching payment config:', error);
@@ -348,11 +375,10 @@ export function WalletScreen({ onBack }: { onBack?: () => void }) {
     return () => clearInterval(interval);
   }, [showDeposit, deposit.transactionId, deposit.amount, user?.id]);
 
-  // Système actif : le flux PayDunya ne s'affiche que si l'admin l'a choisi
-  // ET l'a configuré — sinon on garde le flux USSD classique.
-  const usePaydunyaFlow =
-    (paymentConfig?.provider === 'PAYDUNYA' && paymentConfig.paydunyaConfigured) ||
-    (paymentConfig?.provider === 'CHARIOW' && paymentConfig.chariowConfigured);
+  // BUG-014 : le flux s'adapte au moyen CHOISI PAR LE CLIENT (plus de
+  // fournisseur unique imposé). USSD → opérateur/téléphone/code/confirmation ;
+  // paiement en ligne (PayDunya ou Chariow) → montant puis redirection.
+  const isOnlineMethod = deposit.method === 'PAYDUNYA' || deposit.method === 'CHARIOW';
 
   // Poller global des dépôts PayDunya en attente : quand l'utilisateur revient
   // de la page de paiement PayDunya, dès que PayDunya confirme, le solde
@@ -434,13 +460,14 @@ export function WalletScreen({ onBack }: { onBack?: () => void }) {
   }, [user?.id]);
 
 
-  // Étapes du flux selon le système de paiement actif :
-  //  - MIXX_USSD : montant → opérateur → téléphone → USSD → confirmation
-  //  - PAYDUNYA  : montant → paiement en ligne (redirection checkout)
+  // Étapes du flux selon le moyen de paiement choisi par le client :
+  //  - choix du moyen (BUG-014) → montant
+  //  - MIXX_USSD : opérateur → téléphone → USSD → confirmation
+  //  - PAYDUNYA / CHARIOW : paiement en ligne (redirection)
   const getFlowSteps = (): DepositStep[] =>
-    usePaydunyaFlow
-      ? ['amount', 'paydunya']
-      : ['amount', 'operator', 'phone', 'ussd', 'confirm'];
+    isOnlineMethod
+      ? ['method', 'amount', 'paydunya']
+      : ['method', 'amount', 'operator', 'phone', 'ussd', 'confirm'];
 
   // Handle deposit flow
   const handleNextStep = () => {
@@ -516,9 +543,9 @@ export function WalletScreen({ onBack }: { onBack?: () => void }) {
 
     setIsProcessing(true);
     try {
-      // EVOL-007 : Chariow (produit « Prix libre ») remplace PayDunya quand
-      // il est le système actif — le client paie sur la PAGE PRODUIT Chariow.
-      const isChariow = paymentConfig?.provider === 'CHARIOW';
+      // BUG-014 : le client a CHOISI son moyen (étape « method ») — le flux
+      // s'adapte : Chariow → page produit « Prix libre » ; PayDunya → checkout.
+      const isChariow = deposit.method === 'CHARIOW';
       const res = await fetch(isChariow ? '/api/payment/chariow/create' : '/api/payment/paydunya/create', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -586,7 +613,8 @@ export function WalletScreen({ onBack }: { onBack?: () => void }) {
 
   const resetDeposit = () => {
     setDeposit({
-      step: 'amount',
+      step: 'method',
+      method: '',
       amount: 0,
       operatorId: '',
       phoneNumber: '',
@@ -751,7 +779,12 @@ export function WalletScreen({ onBack }: { onBack?: () => void }) {
           <div className="p-4 border-b border-line">
             <DialogHeader>
               <DialogTitle className="text-title text-ink flex items-center gap-2">
-                {deposit.step === 'paydunya' ? (
+                {deposit.step === 'method' ? (
+                  <>
+                    <Wallet className="w-5 h-5 text-brand-ink" />
+                    Choisir le moyen de paiement
+                  </>
+                ) : deposit.step === 'paydunya' ? (
                   <>
                     <CreditCard className="w-5 h-5 text-brand-ink" />
                     Paiement en ligne
@@ -772,8 +805,11 @@ export function WalletScreen({ onBack }: { onBack?: () => void }) {
           </div>
 
           <div className="p-4">
-            {/* Step indicator — adapté au flux actif */}
-            {usePaydunyaFlow ? (
+            {/* Step indicator — adapté au flux du moyen CHOISI (BUG-014).
+                Masqué sur l'étape de choix et tant que le moyen n'est pas
+                encore sélectionné. */}
+            {deposit.step !== 'method' && deposit.method !== '' ? (
+              isOnlineMethod ? (
               <div className="flex items-center justify-center gap-2 mb-4">
                 {['amount', 'paydunya'].map((step, index) => (
                   <div key={step} className="flex items-center">
@@ -814,6 +850,59 @@ export function WalletScreen({ onBack }: { onBack?: () => void }) {
                     )}
                   </div>
                 ))}
+              </div>
+              )
+            ) : null}
+
+            {/* Step: Method — BUG-014 : TOUS les moyens de paiement activés
+                par l'admin s'affichent ici (liste dynamique de l'API, rien
+                de codé en dur) ; le client choisit AVANT de saisir le
+                montant ; les indisponibles sont masqués côté serveur. */}
+            {deposit.step === 'method' && (
+              <div className="space-y-3">
+                <p className="text-body text-soft">Comment souhaitez-vous recharger ?</p>
+                {(paymentConfig?.providers ?? []).length === 0 ? (
+                  <div className="text-center py-8">
+                    <AlertCircle className="w-10 h-10 text-soft mx-auto mb-2" />
+                    <p className="text-body text-soft">Aucun moyen de paiement disponible</p>
+                    <p className="text-detail text-soft mt-1">
+                      Contactez le support ou réessayez plus tard.
+                    </p>
+                  </div>
+                ) : (
+                  (paymentConfig?.providers ?? []).map((method) => (
+                    <button
+                      key={method.id}
+                      onClick={() => setDeposit((prev) => ({ ...prev, method: method.id, step: 'amount' }))}
+                      className={`w-full p-4 rounded-btn border text-left transition-all active:scale-[0.99] ${
+                        deposit.method === method.id
+                          ? 'border-brand bg-brand-wash'
+                          : 'border-line bg-surface hover:border-brand/50'
+                      }`}
+                    >
+                      <div className="flex items-center gap-3">
+                        <div className="w-10 h-10 rounded-full grid place-items-center flex-shrink-0 bg-brand-soft">
+                          {method.id === 'MIXX_USSD' ? (
+                            <Phone className="w-5 h-5 text-brand-ink" />
+                          ) : (
+                            <CreditCard className="w-5 h-5 text-brand-ink" />
+                          )}
+                        </div>
+                        <div className="flex-1 min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="text-body font-bold text-ink">{method.name}</span>
+                            {/* BUG-014 §7 : statut affiché clairement */}
+                            <Badge className="bg-success/10 text-success border-success/30 text-micro">
+                              ✓ {method.status}
+                            </Badge>
+                          </div>
+                          <p className="text-detail text-soft mt-0.5">{method.description}</p>
+                        </div>
+                        <ChevronRight className="w-5 h-5 text-soft flex-shrink-0" />
+                      </div>
+                    </button>
+                  ))
+                )}
               </div>
             )}
 
@@ -973,7 +1062,7 @@ export function WalletScreen({ onBack }: { onBack?: () => void }) {
                   <div className="flex gap-2">
                     <CreditCard className="w-4 h-4 text-brand-ink flex-shrink-0 mt-0.5" />
                     <div>
-                      {paymentConfig?.provider === 'CHARIOW' ? (
+                      {deposit.method === 'CHARIOW' ? (
                         <>
                           <p className="font-semibold text-ink text-body">Paiement sécurisé Chariow</p>
                           <p className="text-detail text-soft mt-1">

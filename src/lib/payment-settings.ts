@@ -27,16 +27,37 @@ export interface PaydunyaCredentials {
 }
 
 export interface PaymentConfig {
+  /** Fournisseur principal (premier activé) — compatibilité ascendante. */
   provider: PaymentProvider;
   paydunya: PaydunyaCredentials;
   paydunyaConfigured: boolean;
-  // ÉVOLUTION-001 — Chariow configuré (clé API + produit) ?
+  // EVOL-007 — Chariow configuré (clé API + produit) ?
   chariowConfigured: boolean;
+  // BUG-014 — TOUS les fournisseurs ACTIVÉS par l'admin (multi-activation),
+  // avec leur état de configuration. Le client choisit librement parmi les
+  // disponibles ; tout nouveau fournisseur activé apparaît automatiquement.
+  providers: EnabledProviderInfo[];
 }
+
+export interface EnabledProviderInfo {
+  id: PaymentProvider;
+  name: string;
+  /** true = entièrement configuré (visible et utilisable côté client). */
+  configured: boolean;
+}
+
+/** Libellés d'affichage des fournisseurs (interface client + admin). */
+export const PROVIDER_LABELS: Record<PaymentProvider, string> = {
+  MIXX_USSD: 'Mobile Money (code USSD)',
+  PAYDUNYA: 'PayDunya (paiement en ligne)',
+  CHARIOW: 'Chariow (paiement en ligne)',
+};
 
 // Clés de la table settings
 export const SETTING_KEYS = {
   provider: 'payment_provider',
+  // BUG-014 — liste des fournisseurs ACTIVÉS (JSON ["MIXX_USSD","PAYDUNYA",…]).
+  providersEnabled: 'payment_providers_enabled',
   paydunyaMode: 'paydunya_mode',
   paydunyaMasterKey: 'paydunya_master_key',
   paydunyaPrivateKey: 'paydunya_private_key',
@@ -115,10 +136,13 @@ export async function writeSetting(
 // ---------------------------------------------------------------------------
 // Lecture de la configuration complète (backend uniquement)
 // ---------------------------------------------------------------------------
+const ALL_PROVIDERS: PaymentProvider[] = ['MIXX_USSD', 'PAYDUNYA', 'CHARIOW'];
+
 export async function getPaymentConfig(): Promise<PaymentConfig> {
-  const [provider, mode, masterKey, privateKey, token, storeName] =
+  const [provider, providersEnabledRaw, mode, masterKey, privateKey, token, storeName] =
     await Promise.all([
       readSetting(SETTING_KEYS.provider),
+      readSetting(SETTING_KEYS.providersEnabled),
       readSetting(SETTING_KEYS.paydunyaMode),
       readSetting(SETTING_KEYS.paydunyaMasterKey),
       readSetting(SETTING_KEYS.paydunyaPrivateKey),
@@ -153,16 +177,44 @@ export async function getPaymentConfig(): Promise<PaymentConfig> {
     Boolean(paydunya.privateKey) &&
     Boolean(paydunya.token);
 
+  // ---------------------------------------------------------------------
+  // BUG-014 — fournisseurs ACTIVÉS : liste multi (payment_providers_enabled).
+  // Compatibilité ascendante : sans liste, l'unique fournisseur historique
+  // (`payment_provider`) reste actif. Rien n'est codé en dur : tout
+  // fournisseur activé par l'admin apparaît automatiquement côté client.
+  // ---------------------------------------------------------------------
+  let enabledIds: PaymentProvider[] = [];
+  try {
+    const parsed = providersEnabledRaw ? JSON.parse(providersEnabledRaw) : null;
+    if (Array.isArray(parsed)) {
+      enabledIds = parsed.filter(
+        (p): p is PaymentProvider => typeof p === 'string' && (ALL_PROVIDERS as string[]).includes(p)
+      );
+    }
+  } catch { /* JSON illisible → repli */ }
+  if (enabledIds.length === 0) {
+    const legacy: PaymentProvider =
+      provider === 'PAYDUNYA' ? 'PAYDUNYA' : provider === 'CHARIOW' ? 'CHARIOW' : 'MIXX_USSD';
+    enabledIds = [legacy];
+  }
+
+  const configuredById: Record<PaymentProvider, boolean> = {
+    MIXX_USSD: true, // USSD : opérateurs Mobile Money gérés dans l'admin
+    PAYDUNYA: paydunyaConfigured,
+    CHARIOW: chariowConfigured,
+  };
+  const providers: EnabledProviderInfo[] = enabledIds.map((id) => ({
+    id,
+    name: PROVIDER_LABELS[id],
+    configured: configuredById[id],
+  }));
+
   return {
-    provider:
-      provider === 'PAYDUNYA'
-        ? 'PAYDUNYA'
-        : provider === 'CHARIOW'
-          ? 'CHARIOW'
-          : 'MIXX_USSD',
+    provider: enabledIds[0] ?? 'MIXX_USSD',
     paydunya,
     paydunyaConfigured,
     chariowConfigured,
+    providers,
   };
 }
 
@@ -171,6 +223,8 @@ export async function getPaymentConfig(): Promise<PaymentConfig> {
 // ---------------------------------------------------------------------------
 export async function setPaymentConfig(input: {
   provider?: PaymentProvider;
+  /** BUG-014 — activation MULTIPLE : liste des fournisseurs à afficher. */
+  providers?: string[];
   paydunya?: Partial<PaydunyaCredentials>;
   chariow?: {
     apiKey?: string;
@@ -180,11 +234,32 @@ export async function setPaymentConfig(input: {
     maxDeposit?: number;
   };
 }): Promise<void> {
-  if (input.provider) {
+  // BUG-014 — liste multi-fournisseurs : validée, dédupliquée, ordre conservé.
+  if (Array.isArray(input.providers)) {
+    const valid = input.providers.filter(
+      (p): p is PaymentProvider => typeof p === 'string' && (ALL_PROVIDERS as string[]).includes(p)
+    );
+    const unique = [...new Set(valid)];
+    if (unique.length > 0) {
+      await writeSetting(
+        SETTING_KEYS.providersEnabled,
+        JSON.stringify(unique),
+        'Moyens de paiement activés pour les clients — JSON ["MIXX_USSD","PAYDUNYA","CHARIOW"]'
+      );
+      // Compatibilité ascendante : le fournisseur « principal » reste le
+      // premier de la liste (d'anciennes lectures l'utilisent encore).
+      await writeSetting(
+        SETTING_KEYS.provider,
+        unique[0],
+        'Système de paiement principal (premier activé)'
+      );
+    }
+  }
+  if (input.provider && !Array.isArray(input.providers)) {
     await writeSetting(
       SETTING_KEYS.provider,
       input.provider,
-      'Système de paiement affiché aux clients (MIXX_USSD | PAYDUNYA)'
+      'Système de paiement affiché aux clients (MIXX_USSD | PAYDUNYA | CHARIOW)'
     );
   }
 

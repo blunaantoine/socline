@@ -1,14 +1,25 @@
 'use client';
 
 // ---------------------------------------------------------------------------
-// Socline — Carrousel média (images + vidéos) de la page d'accueil et de la
-// page Réserver.
+// Socline — Grandes bannières publicitaires (carrousel média) — LE composant
+// unique de bannières horizontales de l'application (accueil, étape de
+// paiement d'une commande, suivi de commande, après le lavage/paiement).
+//
+// CORRECTION PUBLICITÉ 2027-01 : ce composant est RÉUTILISÉ pour tous les
+// emplacements publicitaires via la prop `slot` — aucun second système de
+// carrousel. Les emplacements se gèrent depuis Plus → Contenus & Publicités
+// (création / modification / suppression / activation / désactivation,
+// visuels + textes + liens, statistiques d'impressions et de clics).
 //
 // Fonctionnement :
 //   - défilement tactile natif (scroll-snap) + flèches sur desktop ;
 //   - auto-défilement toutes les 5 s — mis en pause 8 s après une interaction
 //     et pendant la lecture d'une vidéo ;
-//   - points de navigation + légende sur dégradé, bouton « Réserver » optionnel.
+//   - points de navigation + légende sur dégradé, bouton « Réserver » optionnel ;
+//   - accueil : repli sur les médias statiques historiques tant qu'aucune
+//     slide n'est publiée (comportement inchangé) ;
+//   - AUTRES emplacements (adminOnly) : SEULES les slides publiées par
+//     l'admin s'affichent — aucun contenu, composant invisible.
 //
 // Pour AJOUTER UNE VIDÉO : déposez le fichier dans /public/carousel/ puis
 // ajoutez simplement dans MEDIA_ITEMS :
@@ -23,7 +34,8 @@ type MediaItem = {
   src: string;
   alt?: string;
   caption?: string;
-  link?: string; // ÉVOLUTION-003 : lien de redirection (slides administrées)
+  link?: string; // lien de redirection (slides administrées)
+  slideId?: string; // id de la slide admin (statistiques impressions/clics)
 };
 
 const MEDIA_ITEMS: MediaItem[] = [
@@ -65,41 +77,78 @@ const INTERACTION_PAUSE = 8000; // pause après une interaction (ms)
 export function MediaCarousel({
   onReserve,
   className = '',
+  slot = 'HOMEPAGE_CAROUSEL_2',
+  adminOnly = false,
 }: {
   /** Affiche un bouton « Réserver » sur chaque diapositive (page d'accueil) */
   onReserve?: () => void;
   className?: string;
+  /** Emplacement publicitaire — doit faire partie des slots administrables. */
+  slot?: string;
+  /**
+   * true = emplacement publicitaire : SEULES les slides publiées par l'admin
+   * s'affichent (invisible sinon). false = accueil : repli sur les médias
+   * statiques historiques tant qu'aucune slide n'est publiée.
+   */
+  adminOnly?: boolean;
 }) {
   const trackRef = useRef<HTMLDivElement>(null);
   const indexRef = useRef(0);
   const lastInteractionRef = useRef(0);
   const videoPlayingRef = useRef(false);
   const [index, setIndex] = useState(0);
-  // ÉVOLUTION-003 : slides administrées depuis le panneau d'admin
-  // (slot HOMEPAGE_CAROUSEL_2). Repli automatique sur les médias statiques
-  // historiques tant qu'aucune slide n'est publiée.
+  // Slides administrées depuis le panneau d'admin (Plus → Contenus &
+  // Publicités). Repli automatique sur les médias statiques historiques
+  // tant qu'aucune slide n'est publiée (accueil uniquement).
   const [adminSlides, setAdminSlides] = useState<MediaItem[]>([]);
+  const impressionsReportedRef = useRef(false);
   useEffect(() => {
     let cancelled = false;
-    fetch('/api/content-slides?slot=HOMEPAGE_CAROUSEL_2')
+    fetch(`/api/content-slides?slot=${encodeURIComponent(slot)}`)
       .then((r) => r.json())
       .then((d) => {
         if (cancelled || !d?.success || !Array.isArray(d.slides)) return;
         const mapped: MediaItem[] = d.slides
           .filter((s: any) => s.image)
           .map((s: any) => ({
-            type: 'image',
+            type: 'image' as const,
             src: s.image,
             alt: s.title || '',
             caption: s.title || s.description || '',
             link: s.targetUrl || undefined,
+            slideId: s.id,
           }));
         setAdminSlides(mapped);
       })
       .catch(() => {});
     return () => { cancelled = true; };
+  }, [slot]);
+
+  // Statistiques : une déclaration d'impressions par montage (best-effort).
+  useEffect(() => {
+    if (adminSlides.length === 0 || impressionsReportedRef.current) return;
+    impressionsReportedRef.current = true;
+    for (const s of adminSlides) {
+      if (!s.slideId) continue;
+      fetch(`/api/content-slides/${s.slideId}/event`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ type: 'impression' }),
+      }).catch(() => {});
+    }
+  }, [adminSlides]);
+
+  const reportClick = useCallback((slideId?: string) => {
+    if (!slideId) return;
+    fetch(`/api/content-slides/${slideId}/event`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ type: 'click' }),
+    }).catch(() => {});
   }, []);
-  const items: MediaItem[] = adminSlides.length > 0 ? adminSlides : MEDIA_ITEMS;
+
+  const items: MediaItem[] =
+    adminSlides.length > 0 ? adminSlides : adminOnly ? [] : MEDIA_ITEMS;
   const count = items.length;
 
   const goTo = useCallback(
@@ -157,13 +206,32 @@ export function MediaCarousel({
             className="relative w-full flex-shrink-0 snap-center aspect-[16/9] max-h-[420px] bg-[#EEEEEE]"
           >
             {item.type === 'image' ? (
-              <img
-                src={item.src}
-                alt={item.alt || ''}
-                draggable={false}
-                loading={i === 0 ? 'eager' : 'lazy'}
-                className="w-full h-full object-cover"
-              />
+              item.link ? (
+                <a
+                  href={item.link}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => reportClick(item.slideId)}
+                  className="block w-full h-full"
+                  aria-label={item.alt || item.caption || 'Bannière publicitaire'}
+                >
+                  <img
+                    src={item.src}
+                    alt={item.alt || ''}
+                    draggable={false}
+                    loading={i === 0 ? 'eager' : 'lazy'}
+                    className="w-full h-full object-cover"
+                  />
+                </a>
+              ) : (
+                <img
+                  src={item.src}
+                  alt={item.alt || ''}
+                  draggable={false}
+                  loading={i === 0 ? 'eager' : 'lazy'}
+                  className="w-full h-full object-cover"
+                />
+              )
             ) : (
               <video
                 src={item.src}
@@ -200,6 +268,7 @@ export function MediaCarousel({
                   href={item.link}
                   target="_blank"
                   rel="noopener noreferrer"
+                  onClick={() => reportClick(item.slideId)}
                   className="pointer-events-auto mt-2 inline-flex items-center bg-white/90 hover:bg-white text-[#C2410C] text-xs font-bold px-4 py-2 rounded-full shadow-md"
                 >
                   En savoir plus →

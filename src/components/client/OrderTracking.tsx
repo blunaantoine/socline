@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { ContentCarousel } from '@/components/client/ContentCarousel';
+import { MediaCarousel } from '@/components/client/MediaCarousel';
 import { useOrdersStore, useAuthStore } from '@/store';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -768,9 +769,11 @@ export function OrderTracking({ order, onBack }: OrderTrackingProps) {
           </div>
         )}
 
-        {/* ÉVOLUTION-005 : espace publicitaire discret (défilement horizontal,
-            ne masque ni la carte ni les actions). */}
-        {trackingAdSlot && <ContentCarousel slot={trackingAdSlot} compact />}
+        {/* CORRECTION PUBLICITÉ 2027-01 : GRANDES bannières horizontales
+            (mêmes dimensions/comportement que l'accueil) administrées depuis
+            Plus → Contenus & Publicités, selon l'étape du suivi. Composant
+            invisible tant qu'aucune slide n'est publiée pour l'emplacement. */}
+        {trackingAdSlot && <MediaCarousel slot={trackingAdSlot} adminOnly />}
 
         {/* Rendez-vous planifié confirmé par le laveur (option C) */}
         {order.status === 'ACCEPTED' && order.scheduledAt && (
@@ -925,7 +928,7 @@ function OrderCompleted({ order, onBack, onGoHome }: { order: Order; onBack?: ()
             </div>
           </div>
         </div>
-        <div className="flex-1 flex items-center justify-center p-4">
+        <div className="flex-1 flex flex-col items-center justify-center p-4 gap-4">
           <Card className="max-w-md w-full text-center border-0 shadow-lg">
             <CardContent className="p-8">
               <div className="w-20 h-20 bg-green-100 rounded-full flex items-center justify-center mx-auto mb-4">
@@ -941,6 +944,10 @@ function OrderCompleted({ order, onBack, onGoHome }: { order: Order; onBack?: ()
               </Button>
             </CardContent>
           </Card>
+          {/* GRANDES bannières après confirmation/paiement (slot TRACKING_DONE). */}
+          <div className="w-full max-w-md">
+            <MediaCarousel slot="TRACKING_DONE" adminOnly />
+          </div>
         </div>
       </div>
     );
@@ -1110,6 +1117,13 @@ function OrderCompleted({ order, onBack, onGoHome }: { order: Order; onBack?: ()
               </CardContent>
             </Card>
           )}
+
+          {/* CORRECTION PUBLICITÉ 2027-01 : GRANDES bannières horizontales
+              APRÈS le paiement/la fin de la commande (slot TRACKING_DONE) —
+              mêmes dimensions, comportement et responsive que l'accueil.
+              Administrées depuis Plus → Contenus & Publicités ; invisible
+              tant qu'aucune slide n'est publiée pour cet emplacement. */}
+          <MediaCarousel slot="TRACKING_DONE" adminOnly />
         </div>
       </div>
     </div>

@@ -19,6 +19,14 @@ export async function GET(request: NextRequest) {
 
   try {
     const config = await getPaymentConfig();
+    // BUG-014 — liste complète des fournisseurs ACTIVÉS (avec état de
+    // configuration) pour l'affichage multi-activation côté admin.
+    const providers = config.providers.map((p) => ({
+      id: p.id,
+      name: p.name,
+      enabled: true,
+      configured: p.configured,
+    }));
 
     // EVOL-007 — configuration Chariow « Prix libre » pour le panneau admin
     // (clés masquées ; seuls les paramètres réellement nécessaires).
@@ -26,6 +34,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({
       success: true,
       provider: config.provider,
+      providers,
       paydunyaConfigured: config.paydunyaConfigured,
       chariowConfigured: config.chariowConfigured,
       chariow: {
@@ -67,13 +76,25 @@ export async function POST(request: NextRequest) {
 
   try {
     const body = await request.json();
-    const { provider, paydunya, chariow } = body;
+    const { provider, providers, paydunya, chariow } = body;
 
     if (provider && !['MIXX_USSD', 'PAYDUNYA', 'CHARIOW'].includes(provider)) {
       return NextResponse.json(
         { success: false, error: 'Système de paiement invalide' },
         { status: 400 }
       );
+    }
+    // BUG-014 — activation MULTIPLE : chaque identifiant doit être valide.
+    if (Array.isArray(providers)) {
+      const invalid = providers.find(
+        (p: unknown) => typeof p !== 'string' || !['MIXX_USSD', 'PAYDUNYA', 'CHARIOW'].includes(p as string)
+      );
+      if (invalid !== undefined) {
+        return NextResponse.json(
+          { success: false, error: 'Moyen de paiement inconnu : ' + String(invalid) },
+          { status: 400 }
+        );
+      }
     }
 
     const paydunyaInput: Record<string, string | PaydunyaMode> = {};
@@ -96,6 +117,7 @@ export async function POST(request: NextRequest) {
 
     await setPaymentConfig({
       provider: provider as PaymentProvider | undefined,
+      providers: Array.isArray(providers) ? providers : undefined,
       paydunya: Object.keys(paydunyaInput).length > 0 ? paydunyaInput : undefined,
       chariow: chariow || undefined,
     });

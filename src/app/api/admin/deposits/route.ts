@@ -107,7 +107,37 @@ export async function PATCH(request: NextRequest) {
 
     // --- PayDunya : source de vérité = statut PayDunya (jamais l'admin) ---
     if (tx.provider === 'PAYDUNYA') {
-      const settled = await settlePaydunyaDeposit(transactionId);
+      let settled;
+      try {
+        settled = await settlePaydunyaDeposit(transactionId);
+      } catch (error) {
+        // Transaction sans facture PayDunya (création de paiement incomplète) :
+        // impossible à confirmer automatiquement — l'admin peut la REJETER
+        // (aucun argent n'a été collecté sur cette facture inexistante).
+        if (error instanceof Error && error.message === 'MISSING_PAYDUNYA_TOKEN') {
+          if (action === 'reject') {
+            const rejectResult = await processDeposit(transactionId, 'reject');
+            if (!rejectResult.ok) {
+              return NextResponse.json(
+                { error: 'Transaction introuvable ou déjà traitée' },
+                { status: 404 }
+              );
+            }
+            return NextResponse.json({
+              success: true,
+              message: 'Transaction sans facture PayDunya — marquée comme échouée',
+            });
+          }
+          return NextResponse.json(
+            {
+              error:
+                'Cette transaction PayDunya n\'a pas de facture (paiement jamais initialisé) — impossible de la confirmer. Vous pouvez la rejeter.',
+            },
+            { status: 400 }
+          );
+        }
+        throw error;
+      }
 
       if (settled.settled === 'COMPLETED') {
         if (action === 'reject') {

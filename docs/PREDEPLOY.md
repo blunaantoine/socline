@@ -127,9 +127,12 @@ bun run test-refunds.ts       # Règle 2026-12 : remboursements (espèces jamais
                               # validation admin obligatoire, anti-double)
 bun run test-chariow.ts       # EVOL-007 : Chariow « Prix libre » (limites, webhook signé,
                               # rapprochement, anti-double, pulses de test)
+bun run test-paiements.ts     # BUG-014 : moyens de paiement multiples (activation,
+                              # désactivation, indisponibilité, crédit par fournisseur)
+                              # + CRUD bannières publicitaires
 bun run scripts/audit-finances.ts   # rapprochement (lecture seule)
 ```
 
-Critère de succès : `🎉 TOUS LES TESTS PASSENT` sur les quatre suites, 0 anomalie
+Critère de succès : `🎉 TOUS LES TESTS PASSENT` sur les cinq suites, 0 anomalie
 inattendue à l'audit (le compte démo « Laveur Test » du seed — 20 000 XOF
 fictifs — est signalé « données de démonstration » : c'est attendu).
