@@ -37,7 +37,7 @@ export async function POST(request: NextRequest) {
 
   try {
     const data = await request.json();
-    const { id, name, displayName, ussdPattern, recipientNumber, color, minAmount, maxAmount, isActive } = data;
+    const { id, name, displayName, ussdPattern, recipientNumber, color, minAmount, maxAmount, isActive, logo } = data;
 
     if (!name || !displayName || !ussdPattern || !recipientNumber || !color) {
       return NextResponse.json(
@@ -57,36 +57,61 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    // Logo de l'opérateur (gestion admin) :
+    //   · undefined → champ non fourni : on ne touche PAS au logo existant
+    //     (compatibilité avec les appels qui ne gèrent pas les logos) ;
+    //   · null / ''  → SUPPRESSION du logo ;
+    //   · data:image/… → logo importé par l'admin (compressé côté client,
+    //     garde-fou 400 000 caractères ≈ 300 Ko) ;
+    //   · https://…   → URL externe acceptée (2048 caractères max).
+    let logoValue: string | null | undefined;
+    if (logo !== undefined) {
+      if (logo === null || logo === '') {
+        logoValue = null;
+      } else if (typeof logo === 'string' && logo.startsWith('data:image/') && logo.length <= 400_000) {
+        logoValue = logo;
+      } else if (typeof logo === 'string' && /^https?:\/\//.test(logo) && logo.length <= 2048) {
+        logoValue = logo;
+      } else {
+        return NextResponse.json(
+          { success: false, error: 'Logo invalide — importez une image ou collez une URL sécurisée.' },
+          { status: 400 }
+        );
+      }
+    }
+
+    // Montants : le formulaire admin envoie des CHAÎNES ('100') — Prisma
+    // attend un Float. Coercition systématique avec garde-fou (valeurs par
+    // défaut si invalide). Corrige l'erreur 500 « Invalid value provided »
+    // sur toute sauvegarde d'opérateur depuis l'interface admin.
+    const minAmountNum = Number(minAmount);
+    const maxAmountNum = Number(maxAmount);
+
+    // Champs communs (le logo n'y figure QUE s'il est fourni).
+    const commonFields = {
+      name,
+      displayName,
+      ussdPattern,
+      recipientNumber,
+      color,
+      minAmount: Number.isFinite(minAmountNum) && minAmountNum > 0 ? minAmountNum : 100,
+      maxAmount: Number.isFinite(maxAmountNum) && maxAmountNum > 0 ? maxAmountNum : 500000,
+      isActive: isActive ?? true,
+      ...(logoValue !== undefined ? { logo: logoValue } : {}),
+    };
+
     let operator;
 
     if (id) {
       // Mise à jour
       operator = await db.mobileMoneyOperator.update({
         where: { id },
-        data: {
-          name,
-          displayName,
-          ussdPattern,
-          recipientNumber,
-          color,
-          minAmount: minAmount || 100,
-          maxAmount: maxAmount || 500000,
-          isActive: isActive ?? true
-        }
+        data: commonFields
       });
     } else {
       // Création
       operator = await db.mobileMoneyOperator.create({
-        data: {
-          name,
-          displayName,
-          ussdPattern,
-          recipientNumber,
-          color,
-          minAmount: minAmount || 100,
-          maxAmount: maxAmount || 500000,
-          isActive: isActive ?? true
-        }
+        data: commonFields
       });
     }
 

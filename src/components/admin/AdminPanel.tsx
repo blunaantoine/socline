@@ -45,6 +45,7 @@ import { AdminCompanies } from '@/components/admin/AdminCompanies';
 import { HideableBalanceLight } from '@/components/ui/hideable-balance';
 import { toast } from 'sonner';
 import { parseJsonResponse } from '@/lib/json-helper';
+import { fileToCompressedDataUrl } from '@/lib/photo-compress';
 import { useAutoRefresh, type RefreshSource } from '@/hooks/useAutoRefresh';
 import { AdminNotificationCenter } from '@/components/admin/AdminNotificationCenter';
 import { useKeyboardOpen } from '@/hooks/useKeyboardOpen';
@@ -3390,6 +3391,7 @@ function AdminOperatorsSection() {
   const [isLoading, setIsLoading] = useState(false);
   const [editingOperator, setEditingOperator] = useState<any>(null);
   const [showForm, setShowForm] = useState(false);
+  const [isLogoBusy, setIsLogoBusy] = useState(false);
   const [form, setForm] = useState({
     name: '',
     displayName: '',
@@ -3399,7 +3401,35 @@ function AdminOperatorsSection() {
     minAmount: '100',
     maxAmount: '500000',
     isActive: true,
+    // Logo officiel de l'opérateur — import d'image (compressée en data URL)
+    // ou URL sécurisée. Vide → pas de logo (initiale colorée côté client).
+    logo: '',
   });
+
+  // Import du logo : compression côté client (400 px de bord, JPEG) pour
+  // rester léger en base SQLite — même mécanisme que les photos de preuve.
+  const handleLogoSelected = async (file: File | null) => {
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      toast.error('Fichier invalide — choisissez une image (PNG, JPG…).');
+      return;
+    }
+    setIsLogoBusy(true);
+    try {
+      const dataUrl = await fileToCompressedDataUrl(file, 400, 0.85);
+      if (dataUrl.length > 400_000) {
+        toast.error('Image trop lourde même après compression — essayez un logo plus simple.');
+        return;
+      }
+      setForm((prev) => ({ ...prev, logo: dataUrl }));
+      toast.success('Logo importé — pensez à enregistrer.');
+    } catch (error) {
+      console.error('Logo import error:', error);
+      toast.error('Impossible de lire cette image — réessayez.');
+    } finally {
+      setIsLogoBusy(false);
+    }
+  };
 
   const fetchOperators = useCallback(async (background = false) => {
     if (!background) setIsLoading(true);
@@ -3431,7 +3461,12 @@ function AdminOperatorsSection() {
       const res = await fetch(url, {
         method,
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(editingOperator ? { ...form, id: editingOperator.id } : form),
+        // logo : '' → null (suppression) ; l'API valide data:image/… ou https://…
+        body: JSON.stringify(
+          editingOperator
+            ? { ...form, logo: form.logo || null, id: editingOperator.id }
+            : { ...form, logo: form.logo || null }
+        ),
       });
 
       const data = await parseJsonResponse<any>(res);
@@ -3449,6 +3484,7 @@ function AdminOperatorsSection() {
           minAmount: '100',
           maxAmount: '500000',
           isActive: true,
+          logo: '',
         });
         fetchOperators();
       } else {
@@ -3470,6 +3506,7 @@ function AdminOperatorsSection() {
       minAmount: operator.minAmount.toString(),
       maxAmount: operator.maxAmount.toString(),
       isActive: operator.isActive,
+      logo: operator.logo ?? '',
     });
     setShowForm(true);
   };
@@ -3490,6 +3527,7 @@ function AdminOperatorsSection() {
               minAmount: '100',
               maxAmount: '500000',
               isActive: true,
+              logo: '',
             });
             setShowForm(true);
           }}
@@ -3526,6 +3564,58 @@ function AdminOperatorsSection() {
                   className="mt-1"
                 />
               </div>
+            </div>
+            {/* Logo officiel de l'opérateur — affiché sur l'interface de
+                recharge du client (opérateurs activés uniquement). */}
+            <div>
+              <Label className="text-xs text-soft">Logo de l&apos;opérateur</Label>
+              <div className="flex items-center gap-3 mt-1">
+                <div className="w-14 h-14 rounded-full border border-line bg-white grid place-items-center overflow-hidden flex-shrink-0">
+                  {form.logo ? (
+                    <img src={form.logo} alt="Logo" className="w-full h-full object-contain" />
+                  ) : (
+                    <Phone className="w-6 h-6 text-soft" />
+                  )}
+                </div>
+                <div className="flex flex-col gap-1.5">
+                  <label className="inline-flex items-center justify-center h-9 px-3 rounded-btn border border-line bg-app text-sm text-ink cursor-pointer hover:border-brand/50 transition-colors">
+                    {isLogoBusy ? (
+                      <Loader2 className="w-4 h-4 animate-spin mr-1.5" />
+                    ) : (
+                      <ImageIcon className="w-4 h-4 mr-1.5" />
+                    )}
+                    {form.logo ? 'Remplacer' : 'Importer un logo'}
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={(e) => {
+                        handleLogoSelected(e.target.files?.[0] ?? null);
+                        e.target.value = '';
+                      }}
+                      disabled={isLogoBusy}
+                    />
+                  </label>
+                  {form.logo ? (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setForm({ ...form, logo: '' })}
+                      className="text-danger hover:bg-danger/10 h-8 px-2"
+                    >
+                      <Trash2 className="w-3.5 h-3.5 mr-1" /> Supprimer le logo
+                    </Button>
+                  ) : (
+                    <span className="text-[11px] text-soft">
+                      PNG/JPG — sans logo, l&apos;initiale colorée s&apos;affiche.
+                    </span>
+                  )}
+                </div>
+              </div>
+              <p className="text-[11px] text-soft mt-1">
+                Le logo apparaît automatiquement sur l&apos;écran de recharge des clients (opérateurs actifs uniquement).
+              </p>
             </div>
             <div>
               <Label className="text-xs text-soft">Pattern USSD</Label>
@@ -3615,16 +3705,21 @@ function AdminOperatorsSection() {
               <CardContent className="p-4">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-3">
-                    <div
-                      className="w-10 h-10 rounded-full flex items-center justify-center bg-app"
-                    >
-                      <Phone className="w-5 h-5 text-ink" />
+                    <div className="w-10 h-10 rounded-full flex items-center justify-center overflow-hidden border border-line bg-white flex-shrink-0">
+                      {operator.logo ? (
+                        <img src={operator.logo} alt={operator.displayName} className="w-full h-full object-contain" />
+                      ) : (
+                        <Phone className="w-5 h-5 text-ink" />
+                      )}
                     </div>
                     <div>
                       <div className="flex items-center gap-2">
                         <span className="font-medium text-ink">{operator.displayName}</span>
                         {!operator.isActive && (
                           <Badge className="bg-gray-100 text-gray-600">Inactif</Badge>
+                        )}
+                        {operator.logo ? null : (
+                          <Badge className="bg-brand-soft text-brand-deep border-brand/20">Sans logo</Badge>
                         )}
                       </div>
                       <p className="text-xs text-soft">{operator.ussdPattern}</p>

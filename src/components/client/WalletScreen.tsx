@@ -53,6 +53,9 @@ interface Operator {
   ussdPattern: string;
   recipientNumber: string;
   color: string;
+  // Logo officiel de l'opérateur (importé par l'admin) — affiché à la place
+  // de l'initiale colorée quand il est défini.
+  logo?: string | null;
   minAmount: number;
   maxAmount: number;
   isActive: boolean;
@@ -230,6 +233,10 @@ export function WalletScreen({ onBack }: { onBack?: () => void }) {
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [showDeposit, setShowDeposit] = useState(false);
+  // Chariow « Prix libre » : confirmation AVANT redirection — l'utilisateur
+  // doit savoir qu'il devra modifier le champ « Prix suggéré » sur la page
+  // Chariow pour saisir le montant exact de sa recharge.
+  const [showChariowConfirm, setShowChariowConfirm] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
   // NOTE UX : l'utilisateur ne voit plus ni le code USSD ni de bouton « Copier » —
@@ -534,6 +541,19 @@ export function WalletScreen({ onBack }: { onBack?: () => void }) {
       // Ouvre le composeur du téléphone avec le code USSD prérempli —
       // l'utilisateur n'a plus rien à recopier, il valide simplement l'appel.
       window.location.href = deposit.ussdLink;
+    }
+  };
+
+  // Bouton « Payer » de l'étape en ligne (BUG-014) :
+  //   · Chariow  → ouvre D'ABORD la confirmation « Prix suggéré » (le
+  //                montant n'est pas transmis à Chariow : le client doit le
+  //                saisir lui-même sur la page produit « Prix libre ») ;
+  //   · PayDunya → redirection directe (le montant est fixé par la facture).
+  const handlePayerClick = () => {
+    if (deposit.method === 'CHARIOW') {
+      setShowChariowConfirm(true);
+    } else {
+      handlePaydunyaPayment();
     }
   };
 
@@ -955,11 +975,24 @@ export function WalletScreen({ onBack }: { onBack?: () => void }) {
                           : 'border border-line bg-surface'
                       }`}
                     >
-                      <div 
-                        className="w-12 h-12 rounded-full grid place-items-center text-white font-bold flex-shrink-0"
-                        style={{ backgroundColor: op.color }}
+                      <div
+                        className="w-12 h-12 rounded-full flex items-center justify-center flex-shrink-0 overflow-hidden bg-app border border-line"
                       >
-                        {op.name.charAt(0)}
+                        {op.logo ? (
+                          // Logo officiel de l'opérateur — géré par l'admin.
+                          <img
+                            src={op.logo}
+                            alt={op.displayName}
+                            className="w-full h-full object-contain bg-white"
+                          />
+                        ) : (
+                          <span
+                            className="w-full h-full grid place-items-center text-white font-bold"
+                            style={{ backgroundColor: op.color }}
+                          >
+                            {op.name.charAt(0)}
+                          </span>
+                        )}
                       </div>
                       <div className="text-left flex-1 min-w-0">
                         <p className="text-body font-semibold text-ink">{op.displayName}</p>
@@ -1067,8 +1100,9 @@ export function WalletScreen({ onBack }: { onBack?: () => void }) {
                           <p className="font-semibold text-ink text-body">Paiement sécurisé Chariow</p>
                           <p className="text-detail text-soft mt-1">
                             1. Appuyez sur « Payer » : vous êtes redirigé vers la page Chariow<br/>
-                            2. Saisissez votre montant et payez par Mobile Money (Flooz, Mixx…)<br/>
-                            3. Votre solde est crédité automatiquement dès la confirmation serveur
+                            2. Sur la page Chariow, modifiez le champ « Prix suggéré » et saisissez le montant exact choisi ci-dessus<br/>
+                            3. Vérifiez le montant, puis payez par Mobile Money (Flooz, Mixx…)<br/>
+                            4. Votre solde est crédité automatiquement dès la confirmation serveur
                           </p>
                         </>
                       ) : (
@@ -1085,9 +1119,10 @@ export function WalletScreen({ onBack }: { onBack?: () => void }) {
                   </div>
                 </div>
 
-                {/* Bouton Payer — redirige vers la page de paiement en ligne */}
+                {/* Bouton Payer — Chariow : confirmation « Prix suggéré »
+                    AVANT redirection ; PayDunya : redirection directe. */}
                 <Button
-                  onClick={handlePaydunyaPayment}
+                  onClick={handlePayerClick}
                   disabled={isProcessing}
                   className={`w-full h-14 ${BTN_PRIMARY_CLASSES} font-bold text-base`}
                 >
@@ -1231,6 +1266,65 @@ export function WalletScreen({ onBack }: { onBack?: () => void }) {
                 </Button>
               </>
             )}
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* Chariow — instruction « Prix suggéré » AVANT la redirection.
+          Chariow est un produit « Prix libre » : le montant n'est PAS
+          transmis par l'API ; le client doit le saisir lui-même sur la page
+          de paiement. Cette confirmation évite les paiements au mauvais
+          montant (le crédit porte TOUJOURS le montant réellement payé). */}
+      <Dialog open={showChariowConfirm} onOpenChange={setShowChariowConfirm}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle className="text-title text-ink flex items-center gap-2">
+              <AlertCircle className="w-5 h-5 text-brand-ink" />
+              Avant de continuer vers Chariow
+            </DialogTitle>
+          </DialogHeader>
+
+          <div className="space-y-3">
+            <div className="bg-brand-wash rounded-btn p-4">
+              <p className="text-body text-ink leading-relaxed">
+                Une fois sur la page de paiement Chariow, veuillez modifier le
+                champ « Prix suggéré » et saisir le montant exact que vous
+                souhaitez ajouter à votre portefeuille SOCLINE. Vérifiez le
+                montant avant de procéder au paiement.
+              </p>
+            </div>
+            <div className="bg-app border border-line rounded-btn p-3 flex items-center justify-between">
+              <span className="text-body text-soft">Montant à recharger</span>
+              <span className="font-extrabold text-brand-ink text-lg">
+                {deposit.amount.toLocaleString('fr-FR')} F
+              </span>
+            </div>
+          </div>
+
+          <div className="flex flex-col gap-2">
+            <Button
+              onClick={() => {
+                setShowChariowConfirm(false);
+                handlePaydunyaPayment();
+              }}
+              disabled={isProcessing}
+              className={`w-full h-12 ${BTN_PRIMARY_CLASSES} font-bold`}
+            >
+              {isProcessing ? (
+                <Loader2 className="w-5 h-5 animate-spin mr-2" />
+              ) : (
+                <CreditCard className="w-4 h-4 mr-2" />
+              )}
+              Continuer vers Chariow
+            </Button>
+            <Button
+              variant="outline"
+              onClick={() => setShowChariowConfirm(false)}
+              disabled={isProcessing}
+              className="w-full h-11 rounded-btn"
+            >
+              Annuler
+            </Button>
           </div>
         </DialogContent>
       </Dialog>
